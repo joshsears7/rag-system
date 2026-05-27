@@ -20,7 +20,7 @@ Setup:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 @dataclass
 class WebSearchResult:
     """A single result from web search, compatible with RetrievalResult interface."""
+
     title: str
     url: str
     content: str
@@ -71,6 +72,7 @@ def tavily_search(
     """
     try:
         from tavily import TavilyClient
+
         from config import settings
     except ImportError:
         logger.warning("tavily-python not installed. pip install tavily-python")
@@ -96,13 +98,15 @@ def tavily_search(
         response = client.search(**kwargs)
         results = []
         for r in response.get("results", []):
-            results.append(WebSearchResult(
-                title=r.get("title", ""),
-                url=r.get("url", ""),
-                content=r.get("content", ""),
-                score=float(r.get("score", 1.0)),
-                published_date=r.get("published_date", ""),
-            ))
+            results.append(
+                WebSearchResult(
+                    title=r.get("title", ""),
+                    url=r.get("url", ""),
+                    content=r.get("content", ""),
+                    score=float(r.get("score", 1.0)),
+                    published_date=r.get("published_date", ""),
+                )
+            )
 
         logger.info("Tavily web search: %d results for '%s'", len(results), query[:60])
         return results
@@ -133,12 +137,14 @@ def duckduckgo_search(
             raw = list(ddgs.text(query, max_results=max_results))
         results = []
         for r in raw:
-            results.append(WebSearchResult(
-                title=r.get("title", ""),
-                url=r.get("href", ""),
-                content=r.get("body", ""),
-                score=1.0,
-            ))
+            results.append(
+                WebSearchResult(
+                    title=r.get("title", ""),
+                    url=r.get("href", ""),
+                    content=r.get("body", ""),
+                    score=1.0,
+                )
+            )
         logger.info("DuckDuckGo: %d results for '%s'", len(results), query[:60])
         return results
     except Exception as e:
@@ -180,15 +186,18 @@ def web_results_to_retrieval(
     but also include the web URL for citation purposes.
     """
     from models import RetrievalResult
+
     results = []
     for i, r in enumerate(web_results):
-        results.append(RetrievalResult(
-            chunk_text=r.chunk_text,
-            source=r.url,
-            similarity_score=min(1.0, r.score),
-            chunk_index=i,
-            page_number=None,
-            section_title=r.title,
-            metadata={"web_result": True, "url": r.url, "title": r.title},
-        ))
+        results.append(
+            RetrievalResult(
+                chunk_text=r.chunk_text,
+                source=r.url,
+                similarity_score=min(1.0, r.score),
+                chunk_index=i,
+                page_number=None,
+                section_title=r.title,
+                metadata={"web_result": True, "url": r.url, "title": r.title},
+            )
+        )
     return results

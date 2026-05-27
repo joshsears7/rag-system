@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import logging
 import re
-import time
 from pathlib import Path
 from typing import Any
 
@@ -49,12 +48,13 @@ DEFAULT_DB_PATH = Path("./data/rag_structured.db")
 def get_db_url(database: str | None = None) -> str:
     """Resolve database URL from argument or config."""
     if database:
-        if database.startswith("sqlite") or database.startswith("postgresql") or database.startswith("mysql"):
+        if database.startswith(("sqlite", "postgresql", "mysql")):
             return database
         return f"sqlite:///{database}"
 
     try:
         from config import settings
+
         url = getattr(settings, "sql_database_url", "")
         if url:
             return url
@@ -72,7 +72,8 @@ def get_schema(database: str | None = None) -> str:
     The schema is passed to the LLM to enable accurate SQL generation.
     """
     try:
-        from sqlalchemy import create_engine, text, inspect
+        from sqlalchemy import create_engine, inspect, text
+
         engine = create_engine(get_db_url(database), connect_args={"timeout": 10})
         inspector = inspect(engine)
         tables = inspector.get_table_names()
@@ -83,9 +84,7 @@ def get_schema(database: str | None = None) -> str:
         schema_parts = []
         for table in tables:
             cols = inspector.get_columns(table)
-            col_defs = ", ".join(
-                f"{c['name']} {str(c['type'])}" for c in cols
-            )
+            col_defs = ", ".join(f"{c['name']} {str(c['type'])}" for c in cols)
             schema_parts.append(f"CREATE TABLE {table} ({col_defs});")
 
             # Add sample rows for context
@@ -220,12 +219,13 @@ def query_natural_language(
     if llm_fn is None:
         try:
             from core.generation import get_backend
+
             llm_fn = get_backend().complete_raw
         except Exception as e:
             return f"SQL retrieval requires an LLM backend: {e}"
 
     schema = get_schema(database)
-    if schema.startswith("No tables") or schema.startswith("Could not") or schema.startswith("SQLAlchemy"):
+    if schema.startswith(("No tables", "Could not", "SQLAlchemy")):
         return schema
 
     try:
@@ -265,7 +265,8 @@ def create_sample_db() -> Path:
         conn.execute(text("DROP TABLE IF EXISTS products"))
         conn.execute(text("DROP TABLE IF EXISTS customers"))
 
-        conn.execute(text("""
+        conn.execute(
+            text("""
             CREATE TABLE products (
                 id INTEGER PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -277,9 +278,11 @@ def create_sample_db() -> Path:
                 revenue_q4 REAL,
                 in_stock INTEGER DEFAULT 1
             )
-        """))
+        """)
+        )
 
-        conn.execute(text("""
+        conn.execute(
+            text("""
             CREATE TABLE customers (
                 id INTEGER PRIMARY KEY,
                 name TEXT,
@@ -288,9 +291,11 @@ def create_sample_db() -> Path:
                 total_spend REAL,
                 joined_date TEXT
             )
-        """))
+        """)
+        )
 
-        conn.execute(text("""
+        conn.execute(
+            text("""
             CREATE TABLE orders (
                 id INTEGER PRIMARY KEY,
                 customer_id INTEGER,
@@ -302,7 +307,8 @@ def create_sample_db() -> Path:
                 FOREIGN KEY(customer_id) REFERENCES customers(id),
                 FOREIGN KEY(product_id) REFERENCES products(id)
             )
-        """))
+        """)
+        )
 
         # Sample data
         products = [

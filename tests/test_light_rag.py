@@ -4,39 +4,43 @@ Tests for core/light_rag.py — LightRAG dual-level graph retrieval (EMNLP 2025)
 
 from __future__ import annotations
 
-import pytest
-
-
 # ── classify_query ────────────────────────────────────────────────────────────
 
 
 class TestClassifyQuery:
     def test_who_routes_low(self) -> None:
         from core.light_rag import classify_query
+
         assert classify_query("Who founded the company?") == "low"
 
     def test_what_is_routes_low(self) -> None:
         from core.light_rag import classify_query
+
         assert classify_query("What is machine learning?") == "low"
 
     def test_list_routes_low(self) -> None:
         from core.light_rag import classify_query
+
         assert classify_query("List all the features") == "low"
 
     def test_summarize_routes_high(self) -> None:
         from core.light_rag import classify_query
+
         assert classify_query("Summarize the key themes") == "high"
 
     def test_why_routes_high(self) -> None:
         from core.light_rag import classify_query
+
         assert classify_query("Why is this approach significant overall?") == "high"
 
     def test_overview_routes_high(self) -> None:
         from core.light_rag import classify_query
+
         assert classify_query("Give me an overview of the relationship between X and Y") == "high"
 
     def test_ambiguous_defaults_low(self) -> None:
         from core.light_rag import classify_query
+
         # No strong signals → default to low (safer, more precise)
         result = classify_query("Tell me something")
         assert result in ("low", "high")  # no crash, valid output
@@ -49,8 +53,10 @@ class TestLightRAGRetrieverEmpty:
     """Tests that run without a real KG on disk (empty graph state)."""
 
     def _make_retriever(self):
-        from core.light_rag import LightRAGRetriever
         from pathlib import Path
+
+        from core.light_rag import LightRAGRetriever
+
         # Use non-existent paths → starts with empty graph + empty index
         return LightRAGRetriever(
             graph_path=Path("/tmp/_nonexistent_graph.json"),
@@ -69,6 +75,7 @@ class TestLightRAGRetrieverEmpty:
 
     def test_auto_retrieve_returns_light_rag_result(self) -> None:
         from core.light_rag import LightRAGResult
+
         r = self._make_retriever()
         result = r.auto_retrieve("What is X?")
         assert isinstance(result, LightRAGResult)
@@ -80,6 +87,7 @@ class TestLightRAGRetrieverEmpty:
 
     def test_combined_retrieve_returns_light_rag_result(self) -> None:
         from core.light_rag import LightRAGResult
+
         r = self._make_retriever()
         result = r.combined_retrieve("machine learning overview")
         assert isinstance(result, LightRAGResult)
@@ -101,6 +109,7 @@ class TestLightRAGRetrieverEmpty:
 class TestIncrementalUpdate:
     def _make_retriever(self, tmp_path):
         from core.light_rag import LightRAGRetriever
+
         return LightRAGRetriever(
             graph_path=tmp_path / "graph.json",
             index_path=tmp_path / "index.json",
@@ -161,6 +170,7 @@ class TestIncrementalUpdate:
 class TestLowLevelRetrieval:
     def _make_populated_retriever(self, tmp_path):
         from core.light_rag import LightRAGRetriever
+
         r = LightRAGRetriever(
             graph_path=tmp_path / "graph.json",
             index_path=tmp_path / "index.json",
@@ -197,15 +207,18 @@ class TestLowLevelRetrieval:
 class TestHighLevelRetrieval:
     def _make_retriever_with_communities(self, tmp_path):
         from core.light_rag import LightRAGRetriever
+
         r = LightRAGRetriever(
             graph_path=tmp_path / "graph.json",
             index_path=tmp_path / "index.json",
         )
-        r.build_community_index({
-            0: "Machine learning and deep learning are subfields of AI focused on pattern recognition.",
-            1: "Python is a popular programming language used in data science and machine learning.",
-            2: "Vector databases store embeddings and enable semantic similarity search.",
-        })
+        r.build_community_index(
+            {
+                0: "Machine learning and deep learning are subfields of AI focused on pattern recognition.",
+                1: "Python is a popular programming language used in data science and machine learning.",
+                2: "Vector databases store embeddings and enable semantic similarity search.",
+            }
+        )
         return r
 
     def test_relevant_community_returned(self, tmp_path) -> None:
@@ -228,6 +241,7 @@ class TestHighLevelRetrieval:
 
     def test_build_community_index_persists(self, tmp_path) -> None:
         from core.light_rag import LightRAGRetriever
+
         r = self._make_retriever_with_communities(tmp_path)
         assert len(r._community_summaries) == 3
         # Reload from disk
@@ -243,8 +257,10 @@ class TestHighLevelRetrieval:
 
 class TestLLMClassifier:
     def test_llm_classify_high(self, tmp_path) -> None:
-        from core.light_rag import LightRAGRetriever
         from unittest.mock import MagicMock
+
+        from core.light_rag import LightRAGRetriever
+
         r = LightRAGRetriever(
             graph_path=tmp_path / "graph.json",
             index_path=tmp_path / "index.json",
@@ -254,8 +270,10 @@ class TestLLMClassifier:
         assert result == "high"
 
     def test_llm_classify_low(self, tmp_path) -> None:
-        from core.light_rag import LightRAGRetriever
         from unittest.mock import MagicMock
+
+        from core.light_rag import LightRAGRetriever
+
         r = LightRAGRetriever(
             graph_path=tmp_path / "graph.json",
             index_path=tmp_path / "index.json",
@@ -265,8 +283,10 @@ class TestLLMClassifier:
         assert result == "low"
 
     def test_llm_classify_falls_back_on_error(self, tmp_path) -> None:
-        from core.light_rag import LightRAGRetriever
         from unittest.mock import MagicMock
+
+        from core.light_rag import LightRAGRetriever
+
         r = LightRAGRetriever(
             graph_path=tmp_path / "graph.json",
             index_path=tmp_path / "index.json",
@@ -281,12 +301,14 @@ class TestLLMClassifier:
 
 class TestGetLightRAG:
     def test_returns_light_rag_retriever(self) -> None:
-        from core.light_rag import get_light_rag, LightRAGRetriever
+        from core.light_rag import LightRAGRetriever, get_light_rag
+
         r = get_light_rag()
         assert isinstance(r, LightRAGRetriever)
 
     def test_singleton_same_object(self) -> None:
         from core.light_rag import get_light_rag
+
         r1 = get_light_rag()
         r2 = get_light_rag()
         assert r1 is r2

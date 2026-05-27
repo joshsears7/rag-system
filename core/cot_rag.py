@@ -34,10 +34,8 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
-
-from models import QueryMode, QueryRequest, RetrievalResult
 
 logger = logging.getLogger(__name__)
 
@@ -50,12 +48,12 @@ class ReasoningStep:
     """A single step in the chain-of-thought reasoning trace."""
 
     step_number: int
-    thought:        str              # The reasoning step (what we're trying to find)
-    sub_query:      str              # Query used to retrieve for this step
-    retrieved:      list[str]        # Retrieved chunk excerpts
-    sources:        list[str]        # Source filenames
-    intermediate:   str              # Intermediate finding from this step
-    latency_ms:     float = 0.0
+    thought: str  # The reasoning step (what we're trying to find)
+    sub_query: str  # Query used to retrieve for this step
+    retrieved: list[str]  # Retrieved chunk excerpts
+    sources: list[str]  # Source filenames
+    intermediate: str  # Intermediate finding from this step
+    latency_ms: float = 0.0
 
 
 @dataclass
@@ -67,16 +65,16 @@ class CoTResult:
     for display in the demo UI to show the system's thinking process.
     """
 
-    question:       str
-    answer:         str
+    question: str
+    answer: str
     reasoning_steps: list[ReasoningStep]
-    all_sources:    list[str]
-    total_chunks:   int
-    tokens_used:    int
-    latency_ms:     float
-    num_steps:      int
-    model_used:     str = "unknown"
-    warnings:       list[str] = field(default_factory=list)
+    all_sources: list[str]
+    total_chunks: int
+    tokens_used: int
+    latency_ms: float
+    num_steps: int
+    model_used: str = "unknown"
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def trace_as_markdown(self) -> str:
@@ -86,7 +84,9 @@ class CoTResult:
             lines.append(f"### Step {step.step_number}: {step.thought}")
             lines.append(f"**Sub-query:** `{step.sub_query}`")
             if step.retrieved:
-                lines.append(f"**Retrieved {len(step.retrieved)} chunks from:** {', '.join(set(step.sources))}")
+                lines.append(
+                    f"**Retrieved {len(step.retrieved)} chunks from:** {', '.join(set(step.sources))}"
+                )
                 lines.append(f"**Finding:** {step.intermediate}")
             else:
                 lines.append("**Finding:** No relevant chunks found for this step.")
@@ -179,7 +179,8 @@ def retrieve_for_step(
     Returns:
         (chunk_texts, source_names)
     """
-    from models import QueryRequest, QueryMode
+    from models import QueryMode, QueryRequest
+
     req = QueryRequest(
         question=step,
         collection=collection,
@@ -188,7 +189,7 @@ def retrieve_for_step(
     )
     try:
         context = retrieve_fn(req)
-        texts   = [r.chunk_text for r in context.results]
+        texts = [r.chunk_text for r in context.results]
         sources = [r.source for r in context.results]
         return texts, sources
     except Exception as e:
@@ -339,21 +340,29 @@ def run_cot_rag(
 
         step_ms = (time.perf_counter() - step_start) * 1000
 
-        reasoning_steps.append(ReasoningStep(
-            step_number=i,
-            thought=step_desc,
-            sub_query=step_desc,
-            retrieved=[c[:300] for c in chunks],  # excerpt for display
-            sources=sources,
-            intermediate=intermediate,
-            latency_ms=round(step_ms, 1),
-        ))
+        reasoning_steps.append(
+            ReasoningStep(
+                step_number=i,
+                thought=step_desc,
+                sub_query=step_desc,
+                retrieved=[c[:300] for c in chunks],  # excerpt for display
+                sources=sources,
+                intermediate=intermediate,
+                latency_ms=round(step_ms, 1),
+            )
+        )
 
     if total_chunks == 0:
-        warnings.append("No context retrieved across any reasoning step — answers may be fabricated.")
+        warnings.append(
+            "No context retrieved across any reasoning step — answers may be fabricated."
+        )
 
     # ── 3. Final synthesis ────────────────────────────────────────────────────
-    logger.info("CoT-RAG: synthesizing final answer from %d steps, %d chunks", len(reasoning_steps), total_chunks)
+    logger.info(
+        "CoT-RAG: synthesizing final answer from %d steps, %d chunks",
+        len(reasoning_steps),
+        total_chunks,
+    )
     final_answer, tokens = synthesize_final(question, reasoning_steps, llm_fn)
 
     total_ms = (time.perf_counter() - pipeline_start) * 1000
@@ -372,6 +381,9 @@ def run_cot_rag(
 
     logger.info(
         "CoT-RAG: done in %.0fms — %d steps, %d chunks, %d tokens",
-        total_ms, len(reasoning_steps), total_chunks, tokens,
+        total_ms,
+        len(reasoning_steps),
+        total_chunks,
+        tokens,
     )
     return result

@@ -20,9 +20,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +70,8 @@ def assess_text_quality(text: str) -> float:
     ascii_ratio = 1.0 - (non_ascii / total)
 
     lines = text.splitlines()
-    non_empty = [l for l in lines if l.strip()]
-    avg_line_len = sum(len(l) for l in non_empty) / max(len(non_empty), 1)
+    non_empty = [ln for ln in lines if ln.strip()]
+    avg_line_len = sum(len(ln) for ln in non_empty) / max(len(non_empty), 1)
     line_quality = min(1.0, avg_line_len / 40)  # penalize very short lines
 
     # Detect repeated character sequences (OCR artifacts)
@@ -80,7 +79,7 @@ def assess_text_quality(text: str) -> float:
     repeats = len(repeat_pattern.findall(text))
     repeat_penalty = max(0.0, 1.0 - repeats * 0.05)
 
-    score = (ascii_ratio * 0.5 + line_quality * 0.3 + repeat_penalty * 0.2)
+    score = ascii_ratio * 0.5 + line_quality * 0.3 + repeat_penalty * 0.2
     return round(min(1.0, max(0.0, score)), 3)
 
 
@@ -127,8 +126,8 @@ def extract_sections(text: str) -> list[str]:
     """
     sections = []
     patterns = [
-        re.compile(r"^#{1,4}\s+(.+)$", re.MULTILINE),             # Markdown
-        re.compile(r"^([A-Z][A-Z\s]{5,60})$", re.MULTILINE),       # ALL-CAPS
+        re.compile(r"^#{1,4}\s+(.+)$", re.MULTILINE),  # Markdown
+        re.compile(r"^([A-Z][A-Z\s]{5,60})$", re.MULTILINE),  # ALL-CAPS
         re.compile(r"^\d+(?:\.\d+)*\.?\s+([A-Z][^\n]{5,60})$", re.MULTILINE),  # Numbered
     ]
     for pattern in patterns:
@@ -225,7 +224,9 @@ def detect_language(text: str) -> str:
 
     words = re.findall(r"\b\w+\b", sample)
     word_set = set(words)
-    scores = {lang: sum(1 for w in hints if w in word_set) for lang, hints in language_hints.items()}
+    scores = {
+        lang: sum(1 for w in hints if w in word_set) for lang, hints in language_hints.items()
+    }
     best = max(scores, key=scores.get)
     return best if scores[best] >= 3 else "unknown"
 
@@ -310,16 +311,17 @@ def analyze_document(
     )
 
     if analysis.pii_warnings:
-        logger.warning(
-            "PII detected in '%s': %s", source, ", ".join(analysis.pii_warnings)
-        )
+        logger.warning("PII detected in '%s': %s", source, ", ".join(analysis.pii_warnings))
 
     if generate_summary and llm_fn and len(cleaned) > 200:
         analysis.summary = summarize_document(cleaned, source, llm_fn)
 
     logger.info(
         "Document analysis: '%s' | %d words | lang=%s | quality=%.2f | sections=%d",
-        source, analysis.total_words, analysis.language,
-        analysis.quality_score, len(analysis.detected_sections),
+        source,
+        analysis.total_words,
+        analysis.language,
+        analysis.quality_score,
+        len(analysis.detected_sections),
     )
     return analysis

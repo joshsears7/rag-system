@@ -29,11 +29,9 @@ Dependencies (optional, graceful fallback if not installed):
 from __future__ import annotations
 
 import base64
-import io
 import logging
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Callable
+from datetime import UTC
 
 logger = logging.getLogger(__name__)
 
@@ -42,13 +40,13 @@ logger = logging.getLogger(__name__)
 class ExtractedElement:
     """A non-text element extracted from a document."""
 
-    element_type: str          # "table", "figure", "chart", "image"
-    description: str           # text description (from OCR or vision LLM)
-    raw_text: str              # raw extracted text (if any)
+    element_type: str  # "table", "figure", "chart", "image"
+    description: str  # text description (from OCR or vision LLM)
+    raw_text: str  # raw extracted text (if any)
     page_number: int | None
     source: str
-    confidence: float = 1.0   # OCR/extraction confidence
-    image_b64: str = ""        # base64-encoded image (for vision LLM)
+    confidence: float = 1.0  # OCR/extraction confidence
+    image_b64: str = ""  # base64-encoded image (for vision LLM)
     metadata: dict = field(default_factory=dict)
 
 
@@ -89,14 +87,20 @@ def extract_tables_from_pdf(pdf_path: str) -> list[ExtractedElement]:
                             rows.append("| " + " | ".join("---" for _ in row) + " |")
 
                     md_table = "\n".join(rows)
-                    elements.append(ExtractedElement(
-                        element_type="table",
-                        description=f"Table from page {page_num}:\n{md_table}",
-                        raw_text=md_table,
-                        page_number=page_num,
-                        source=pdf_path,
-                        metadata={"table_index": table_idx, "rows": len(table), "cols": len(table[0])},
-                    ))
+                    elements.append(
+                        ExtractedElement(
+                            element_type="table",
+                            description=f"Table from page {page_num}:\n{md_table}",
+                            raw_text=md_table,
+                            page_number=page_num,
+                            source=pdf_path,
+                            metadata={
+                                "table_index": table_idx,
+                                "rows": len(table),
+                                "cols": len(table[0]),
+                            },
+                        )
+                    )
 
         logger.info("Extracted %d tables from '%s'", len(elements), pdf_path)
     except Exception as e:
@@ -149,17 +153,26 @@ def extract_images_from_pdf(pdf_path: str, min_size: int = 100) -> list[Extracte
                     b64 = base64.b64encode(image_bytes).decode("utf-8")
                     img_ext = base_image.get("ext", "png")
 
-                    elements.append(ExtractedElement(
-                        element_type="figure",
-                        description="",  # will be filled by vision LLM
-                        raw_text="",
-                        page_number=page_num + 1,
-                        source=pdf_path,
-                        image_b64=b64,
-                        metadata={"width": width, "height": height, "ext": img_ext, "xref": xref},
-                    ))
+                    elements.append(
+                        ExtractedElement(
+                            element_type="figure",
+                            description="",  # will be filled by vision LLM
+                            raw_text="",
+                            page_number=page_num + 1,
+                            source=pdf_path,
+                            image_b64=b64,
+                            metadata={
+                                "width": width,
+                                "height": height,
+                                "ext": img_ext,
+                                "xref": xref,
+                            },
+                        )
+                    )
                 except Exception as e:
-                    logger.debug("Failed to extract image %d from page %d: %s", img_idx, page_num, e)
+                    logger.debug(
+                        "Failed to extract image %d from page %d: %s", img_idx, page_num, e
+                    )
 
         doc.close()
         logger.info("Extracted %d images from '%s'", len(elements), pdf_path)
@@ -176,7 +189,7 @@ def describe_image_with_claude(
     image_b64: str,
     image_ext: str = "png",
     context: str = "",
-    claude_client: "anthropic.Anthropic | None" = None,  # type: ignore[name-defined]
+    claude_client=None,  # anthropic.Anthropic | None
 ) -> str:
     """
     Use Claude's vision API to generate a searchable text description of an image.
@@ -197,11 +210,18 @@ def describe_image_with_claude(
     """
     try:
         import anthropic
+
         from config import settings
 
         client = claude_client or anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
-        media_type_map = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+        media_type_map = {
+            "png": "image/png",
+            "jpg": "image/jpeg",
+            "jpeg": "image/jpeg",
+            "gif": "image/gif",
+            "webp": "image/webp",
+        }
         media_type = media_type_map.get(image_ext.lower(), "image/png")
 
         context_str = f"\n\nDocument context: {context[:300]}" if context else ""
@@ -209,26 +229,32 @@ def describe_image_with_claude(
         response = client.messages.create(
             model="claude-haiku-4-5-20251001",  # use Haiku for cost efficiency
             max_tokens=500,
-            messages=[{
-                "role": "user",
-                "content": [
-                    {
-                        "type": "image",
-                        "source": {"type": "base64", "media_type": media_type, "data": image_b64},
-                    },
-                    {
-                        "type": "text",
-                        "text": (
-                            "Describe this image in detail for a search index. "
-                            "If it's a chart or graph, extract the key data points and trends. "
-                            "If it's a table, list the key values. "
-                            "If it's a diagram, describe the components and relationships. "
-                            "Be specific and factual — your description will be used for semantic search."
-                            + context_str
-                        ),
-                    },
-                ],
-            }],
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": media_type,
+                                "data": image_b64,
+                            },
+                        },
+                        {
+                            "type": "text",
+                            "text": (
+                                "Describe this image in detail for a search index. "
+                                "If it's a chart or graph, extract the key data points and trends. "
+                                "If it's a table, list the key values. "
+                                "If it's a diagram, describe the components and relationships. "
+                                "Be specific and factual — your description will be used for semantic search."
+                                + context_str
+                            ),
+                        },
+                    ],
+                }
+            ],
         )
         return response.content[0].text
     except Exception as e:
@@ -238,7 +264,7 @@ def describe_image_with_claude(
 
 def describe_images_batch(
     elements: list[ExtractedElement],
-    claude_client: "anthropic.Anthropic | None" = None,  # type: ignore[name-defined]
+    claude_client=None,  # anthropic.Anthropic | None
 ) -> list[ExtractedElement]:
     """
     Add vision descriptions to all ExtractedElements with image_b64.
@@ -249,7 +275,9 @@ def describe_images_batch(
     described = []
     for i, elem in enumerate(elements):
         if elem.image_b64:
-            logger.debug("Describing image %d/%d from page %d…", i + 1, len(elements), elem.page_number or 0)
+            logger.debug(
+                "Describing image %d/%d from page %d…", i + 1, len(elements), elem.page_number or 0
+            )
             description = describe_image_with_claude(
                 image_b64=elem.image_b64,
                 image_ext=elem.metadata.get("ext", "png"),
@@ -284,9 +312,10 @@ def ingest_multimodal_elements(
     Returns:
         Number of elements stored
     """
-    from core.ingestion import embed_texts, get_or_create_collection
-    from datetime import datetime, timezone
     import hashlib
+    from datetime import datetime
+
+    from core.ingestion import embed_texts, get_or_create_collection
 
     if not elements:
         return 0
@@ -302,22 +331,26 @@ def ingest_multimodal_elements(
     valid_elements = [e for e in elements if e.description]
 
     for elem, emb in zip(valid_elements, embeddings):
-        chunk_id = hashlib.sha256(elem.description.encode()).hexdigest()[:16] + f"_{elem.element_type}"
+        chunk_id = (
+            hashlib.sha256(elem.description.encode()).hexdigest()[:16] + f"_{elem.element_type}"
+        )
         ids.append(chunk_id)
         embs.append(emb)
         docs.append(elem.description)
-        metas.append({
-            "source_file": elem.source,
-            "element_type": elem.element_type,
-            "page_number": elem.page_number or -1,
-            "chunk_index": 0,
-            "content_hash": hashlib.sha256(elem.description.encode()).hexdigest(),
-            "timestamp_ingested": datetime.now(timezone.utc).isoformat(),
-            "word_count": len(elem.description.split()),
-            "char_count": len(elem.description),
-            "doc_type": "multimodal",
-            "section_title": f"{elem.element_type.title()} from page {elem.page_number}",
-        })
+        metas.append(
+            {
+                "source_file": elem.source,
+                "element_type": elem.element_type,
+                "page_number": elem.page_number or -1,
+                "chunk_index": 0,
+                "content_hash": hashlib.sha256(elem.description.encode()).hexdigest(),
+                "timestamp_ingested": datetime.now(UTC).isoformat(),
+                "word_count": len(elem.description.split()),
+                "char_count": len(elem.description),
+                "doc_type": "multimodal",
+                "section_title": f"{elem.element_type.title()} from page {elem.page_number}",
+            }
+        )
 
     col.upsert(ids=ids, embeddings=embs, documents=docs, metadatas=metas)
     logger.info("Stored %d multi-modal elements in '%s'", len(ids), collection_name)

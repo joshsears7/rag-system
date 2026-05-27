@@ -37,9 +37,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 logging.basicConfig(level=logging.WARNING)  # suppress verbose logs during benchmark
 
-from rich.console import Console
-from rich.table import Table
-from rich import box
+from rich import box  # noqa: E402
+from rich.console import Console  # noqa: E402
+from rich.table import Table  # noqa: E402
 
 console = Console()
 
@@ -50,6 +50,7 @@ console = Console()
 @dataclass
 class BenchmarkConfig:
     """Configuration for one benchmark run (one RAG technique stack)."""
+
     name: str
     description: str
     use_hybrid: bool = True
@@ -63,15 +64,16 @@ class BenchmarkConfig:
 @dataclass
 class BenchmarkResult:
     """Results for one technique configuration."""
-    config_name:          str
-    total_samples:        int
-    mean_faithfulness:    float
-    mean_recall_at_k:     float
+
+    config_name: str
+    total_samples: int
+    mean_faithfulness: float
+    mean_recall_at_k: float
     mean_answer_relevancy: float
     mean_context_precision: float
-    mean_latency_ms:      float
-    passed_quality_gate:  bool = True
-    error:                str = ""
+    mean_latency_ms: float
+    passed_quality_gate: bool = True
+    error: str = ""
 
 
 # ── Benchmark configurations ──────────────────────────────────────────────────
@@ -127,31 +129,28 @@ def run_config(
     then restores settings.
     """
     from config import settings
-    from models import EvalSample, QueryMode
+    from models import EvalSample
 
     # Patch settings for this config
-    original_hybrid   = settings.use_hybrid_search
+    original_hybrid = settings.use_hybrid_search
     original_reranker = settings.use_reranker
-    original_hyde     = settings.use_hyde
-    original_top_k    = settings.top_k
+    original_hyde = settings.use_hyde
+    original_top_k = settings.top_k
 
     settings.use_hybrid_search = config.use_hybrid
-    settings.use_reranker      = config.use_reranker
-    settings.use_hyde          = config.use_hyde
-    settings.top_k             = config.top_k
+    settings.use_reranker = config.use_reranker
+    settings.use_hyde = config.use_hyde
+    settings.top_k = config.top_k
 
     faithfulness_scores: list[float] = []
-    recall_scores:       list[float] = []
-    relevancy_scores:    list[float] = []
-    precision_scores:    list[float] = []
-    latencies:           list[float] = []
+    recall_scores: list[float] = []
+    relevancy_scores: list[float] = []
+    precision_scores: list[float] = []
+    latencies: list[float] = []
     error_msg = ""
 
     try:
         from core.evaluation import evaluate_sample
-        from core.generation import get_backend
-
-        mode_enum = QueryMode.HYBRID if config.mode == "hybrid" else QueryMode.DENSE
 
         for qa in qa_pairs:
             sample = EvalSample(
@@ -178,9 +177,9 @@ def run_config(
     finally:
         # Restore original settings
         settings.use_hybrid_search = original_hybrid
-        settings.use_reranker      = original_reranker
-        settings.use_hyde          = original_hyde
-        settings.top_k             = original_top_k
+        settings.use_reranker = original_reranker
+        settings.use_hyde = original_hyde
+        settings.top_k = original_top_k
 
     def safe_mean(lst: list[float]) -> float:
         return sum(lst) / len(lst) if lst else 0.0
@@ -205,11 +204,15 @@ def run_comparison(qa_pairs: list[dict]) -> list[BenchmarkResult]:
     results: list[BenchmarkResult] = []
 
     for config in BENCHMARK_CONFIGS:
-        console.print(f"\n[bold cyan]Running config:[/bold cyan] {config.name} — {config.description}")
+        console.print(
+            f"\n[bold cyan]Running config:[/bold cyan] {config.name} — {config.description}"
+        )
         start = time.perf_counter()
         result = run_config(config, qa_pairs)
         elapsed = time.perf_counter() - start
-        console.print(f"  Done in {elapsed:.1f}s  |  faith={result.mean_faithfulness:.2f}  recall={result.mean_recall_at_k:.3f}")
+        console.print(
+            f"  Done in {elapsed:.1f}s  |  faith={result.mean_faithfulness:.2f}  recall={result.mean_recall_at_k:.3f}"
+        )
         results.append(result)
 
     return results
@@ -227,12 +230,12 @@ def print_comparison_table(results: list[BenchmarkResult]) -> None:
         header_style="bold magenta",
     )
 
-    table.add_column("Configuration",    style="cyan",  min_width=20)
-    table.add_column("Faithfulness",     justify="right", min_width=14)
-    table.add_column("Recall@K",         justify="right", min_width=10)
-    table.add_column("Relevancy",        justify="right", min_width=10)
-    table.add_column("Latency (p50)",    justify="right", min_width=12)
-    table.add_column("vs Naive",         justify="right", min_width=10)
+    table.add_column("Configuration", style="cyan", min_width=20)
+    table.add_column("Faithfulness", justify="right", min_width=14)
+    table.add_column("Recall@K", justify="right", min_width=10)
+    table.add_column("Relevancy", justify="right", min_width=10)
+    table.add_column("Latency (p50)", justify="right", min_width=12)
+    table.add_column("vs Naive", justify="right", min_width=10)
 
     # Baseline = naive
     baseline = results[0] if results else None
@@ -252,8 +255,16 @@ def print_comparison_table(results: list[BenchmarkResult]) -> None:
         else:
             delta_cell = "[dim]baseline[/dim]"
 
-        faith_color = "green" if r.mean_faithfulness >= 4.0 else ("yellow" if r.mean_faithfulness >= 3.0 else "red")
-        recall_color = "green" if r.mean_recall_at_k >= 0.7 else ("yellow" if r.mean_recall_at_k >= 0.5 else "red")
+        faith_color = (
+            "green"
+            if r.mean_faithfulness >= 4.0
+            else ("yellow" if r.mean_faithfulness >= 3.0 else "red")
+        )
+        recall_color = (
+            "green"
+            if r.mean_recall_at_k >= 0.7
+            else ("yellow" if r.mean_recall_at_k >= 0.5 else "red")
+        )
 
         table.add_row(
             r.config_name,
@@ -266,7 +277,9 @@ def print_comparison_table(results: list[BenchmarkResult]) -> None:
 
     console.print("\n")
     console.print(table)
-    console.print(f"\n[dim]{results[0].total_samples if results else 0} samples per configuration[/dim]\n")
+    console.print(
+        f"\n[dim]{results[0].total_samples if results else 0} samples per configuration[/dim]\n"
+    )
 
 
 def print_summary_table(result: BenchmarkResult, thresholds: dict) -> None:
@@ -276,10 +289,10 @@ def print_summary_table(result: BenchmarkResult, thresholds: dict) -> None:
         box=box.ROUNDED,
         header_style="bold blue",
     )
-    table.add_column("Metric",      style="cyan", min_width=20)
-    table.add_column("Score",       justify="right", min_width=10)
-    table.add_column("Threshold",   justify="right", min_width=10)
-    table.add_column("Status",      justify="center", min_width=8)
+    table.add_column("Metric", style="cyan", min_width=20)
+    table.add_column("Score", justify="right", min_width=10)
+    table.add_column("Threshold", justify="right", min_width=10)
+    table.add_column("Status", justify="center", min_width=8)
 
     def gate_row(name, score, threshold):
         passed = score >= threshold
@@ -287,11 +300,11 @@ def print_summary_table(result: BenchmarkResult, thresholds: dict) -> None:
         score_color = "green" if passed else "red"
         table.add_row(name, f"[{score_color}]{score}[/{score_color}]", str(threshold), status)
 
-    gate_row("Faithfulness",     result.mean_faithfulness,     thresholds["faithfulness"])
-    gate_row("Recall@K",         result.mean_recall_at_k,      thresholds["recall"])
+    gate_row("Faithfulness", result.mean_faithfulness, thresholds["faithfulness"])
+    gate_row("Recall@K", result.mean_recall_at_k, thresholds["recall"])
     gate_row("Answer Relevancy", result.mean_answer_relevancy, thresholds["relevancy"])
     table.add_row("Avg Latency", f"{result.mean_latency_ms:.0f}ms", "—", "—")
-    table.add_row("Samples",     str(result.total_samples),    "—", "—")
+    table.add_row("Samples", str(result.total_samples), "—", "—")
 
     console.print("\n")
     console.print(table)
@@ -345,23 +358,29 @@ def load_qa_pairs(qa_file: str | None) -> list[dict]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="RAG Benchmark Suite")
-    parser.add_argument("--compare",          action="store_true",  help="Run full technique comparison")
-    parser.add_argument("--qa-file",          type=str,   default=None,  help="Path to QA pairs JSON file")
-    parser.add_argument("--output",           type=str,   default=None,  help="Output JSON file for results")
-    parser.add_argument("--min-faithfulness", type=float, default=2.5,   help="Minimum faithfulness (1-5)")
-    parser.add_argument("--min-recall",       type=float, default=0.5,   help="Minimum Recall@K (0-1)")
-    parser.add_argument("--min-relevancy",    type=float, default=0.5,   help="Minimum answer relevancy (0-1)")
+    parser.add_argument("--compare", action="store_true", help="Run full technique comparison")
+    parser.add_argument("--qa-file", type=str, default=None, help="Path to QA pairs JSON file")
+    parser.add_argument("--output", type=str, default=None, help="Output JSON file for results")
+    parser.add_argument(
+        "--min-faithfulness", type=float, default=2.5, help="Minimum faithfulness (1-5)"
+    )
+    parser.add_argument("--min-recall", type=float, default=0.5, help="Minimum Recall@K (0-1)")
+    parser.add_argument(
+        "--min-relevancy", type=float, default=0.5, help="Minimum answer relevancy (0-1)"
+    )
     args = parser.parse_args()
 
     console.print("[bold cyan]\nRAG Benchmark Suite[/bold cyan]")
-    console.print(f"Thresholds: faithfulness>={args.min_faithfulness}  recall>={args.min_recall}  relevancy>={args.min_relevancy}\n")
+    console.print(
+        f"Thresholds: faithfulness>={args.min_faithfulness}  recall>={args.min_recall}  relevancy>={args.min_relevancy}\n"
+    )
 
     qa_pairs = load_qa_pairs(args.qa_file)
 
     thresholds = {
         "faithfulness": args.min_faithfulness,
-        "recall":       args.min_recall,
-        "relevancy":    args.min_relevancy,
+        "recall": args.min_recall,
+        "relevancy": args.min_relevancy,
     }
 
     if args.compare:
@@ -380,13 +399,15 @@ def main() -> None:
             # Also write the best config's metrics at top level for CI gate
             best = max(results, key=lambda r: r.mean_faithfulness) if results else None
             if best:
-                output_data.update({
-                    "mean_faithfulness":     best.mean_faithfulness,
-                    "mean_recall_at_k":      best.mean_recall_at_k,
-                    "mean_answer_relevancy": best.mean_answer_relevancy,
-                    "mean_latency_ms":       best.mean_latency_ms,
-                    "total_samples":         best.total_samples,
-                })
+                output_data.update(
+                    {
+                        "mean_faithfulness": best.mean_faithfulness,
+                        "mean_recall_at_k": best.mean_recall_at_k,
+                        "mean_answer_relevancy": best.mean_answer_relevancy,
+                        "mean_latency_ms": best.mean_latency_ms,
+                        "total_samples": best.total_samples,
+                    }
+                )
             with open(args.output, "w") as f:
                 json.dump(output_data, f, indent=2)
             console.print(f"[dim]Results saved to {args.output}[/dim]")
@@ -396,9 +417,9 @@ def main() -> None:
             best = max(results, key=lambda r: r.mean_faithfulness)
             print_summary_table(best, thresholds)
             if (
-                best.mean_faithfulness     >= args.min_faithfulness and
-                best.mean_recall_at_k      >= args.min_recall and
-                best.mean_answer_relevancy >= args.min_relevancy
+                best.mean_faithfulness >= args.min_faithfulness
+                and best.mean_recall_at_k >= args.min_recall
+                and best.mean_answer_relevancy >= args.min_relevancy
             ):
                 console.print("[bold green]QUALITY GATE PASSED[/bold green]\n")
                 sys.exit(0)
@@ -415,15 +436,15 @@ def main() -> None:
 
         if args.output:
             output_data = {
-                "mode":                  "single",
-                "config":                full_stack.name,
-                "mean_faithfulness":     result.mean_faithfulness,
-                "mean_recall_at_k":      result.mean_recall_at_k,
+                "mode": "single",
+                "config": full_stack.name,
+                "mean_faithfulness": result.mean_faithfulness,
+                "mean_recall_at_k": result.mean_recall_at_k,
                 "mean_answer_relevancy": result.mean_answer_relevancy,
                 "mean_context_precision": result.mean_context_precision,
-                "mean_latency_ms":       result.mean_latency_ms,
-                "total_samples":         result.total_samples,
-                "error":                 result.error,
+                "mean_latency_ms": result.mean_latency_ms,
+                "total_samples": result.total_samples,
+                "error": result.error,
             }
             with open(args.output, "w") as f:
                 json.dump(output_data, f, indent=2)
@@ -435,9 +456,9 @@ def main() -> None:
             sys.exit(1)
 
         passed = (
-            result.mean_faithfulness     >= args.min_faithfulness and
-            result.mean_recall_at_k      >= args.min_recall and
-            result.mean_answer_relevancy >= args.min_relevancy
+            result.mean_faithfulness >= args.min_faithfulness
+            and result.mean_recall_at_k >= args.min_recall
+            and result.mean_answer_relevancy >= args.min_relevancy
         )
 
         if passed:

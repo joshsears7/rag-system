@@ -33,8 +33,8 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from enum import Enum
-from typing import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -44,9 +44,10 @@ logger = logging.getLogger(__name__)
 
 class RetrievalStrategy(str, Enum):
     """The three retrieval strategies in Adaptive RAG."""
-    NO_RETRIEVAL = "no_retrieval"      # answer from model knowledge alone
-    SINGLE_STEP = "single_step"        # standard single-pass RAG
-    ITERATIVE = "iterative"            # multi-hop chained retrieval
+
+    NO_RETRIEVAL = "no_retrieval"  # answer from model knowledge alone
+    SINGLE_STEP = "single_step"  # standard single-pass RAG
+    ITERATIVE = "iterative"  # multi-hop chained retrieval
 
 
 def classify_query_complexity(
@@ -216,7 +217,9 @@ def iterative_retrieve_and_generate(
             logger.info("Iterative RAG: no new chunks at hop %d, stopping.", hop)
             break
 
-        accumulated_context = "\n\n".join(c if isinstance(c, str) else c.chunk_text for c in all_chunks)[:3000]
+        accumulated_context = "\n\n".join(
+            c if isinstance(c, str) else c.chunk_text for c in all_chunks
+        )[:3000]
 
         # Check if we have enough to answer
         sufficiency_prompt = (
@@ -342,7 +345,12 @@ def adaptive_answer(
     # ── Step 3: Retrieve ──────────────────────────────────────────────────────
     if strategy == RetrievalStrategy.ITERATIVE and use_iterative:
         all_chunks, queries_used = iterative_retrieve_and_generate(
-            question, collection, llm_fn, retrieve_fn, max_hops=max_hops, top_k=top_k,
+            question,
+            collection,
+            llm_fn,
+            retrieve_fn,
+            max_hops=max_hops,
+            top_k=top_k,
         )
         hops = len(queries_used) - 1
     else:
@@ -355,7 +363,9 @@ def adaptive_answer(
     if use_self_rag and all_chunks:
         filtered = []
         for chunk in all_chunks:
-            chunk_text = chunk if isinstance(chunk, str) else getattr(chunk, "chunk_text", str(chunk))
+            chunk_text = (
+                chunk if isinstance(chunk, str) else getattr(chunk, "chunk_text", str(chunk))
+            )
             relevant = is_relevant(question, chunk_text, llm_fn)
             if relevant:
                 filtered.append(chunk)
@@ -367,8 +377,7 @@ def adaptive_answer(
 
     # ── Step 5: Generate answer ───────────────────────────────────────────────
     context_texts = [
-        (c if isinstance(c, str) else getattr(c, "chunk_text", str(c)))
-        for c in all_chunks
+        (c if isinstance(c, str) else getattr(c, "chunk_text", str(c))) for c in all_chunks
     ]
     context = "\n\n---\n\n".join(context_texts[:top_k])
 
@@ -389,8 +398,7 @@ def adaptive_answer(
             logger.info("Self-RAG: answer not useful, retrying with more context")
             more_chunks = retrieve_fn(question, collection, top_k * 2)
             extended_context = "\n\n---\n\n".join(
-                (c if isinstance(c, str) else getattr(c, "chunk_text", str(c)))
-                for c in more_chunks
+                (c if isinstance(c, str) else getattr(c, "chunk_text", str(c))) for c in more_chunks
             )
             user_prompt_retry = f"CONTEXT:\n{extended_context[:6000]}\n\nQUESTION: {question}\n\nAnswer with citations:"
             answer = generate_fn(system_prompt, user_prompt_retry)

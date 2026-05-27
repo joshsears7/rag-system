@@ -8,9 +8,10 @@ is imported, causing the module to bind settings to the MagicMock permanently.
 
 from __future__ import annotations
 
+import core.generation  # noqa: F401
+
 # Pre-import all modules that import `from config import settings` at module level.
 # This ensures that `settings` in each module is bound to the real Settings object
 # before any test patches config.settings.
-import core.ingestion   # noqa: F401
-import core.retrieval   # noqa: F401
-import core.generation  # noqa: F401
+import core.ingestion  # noqa: F401
+import core.retrieval  # noqa: F401

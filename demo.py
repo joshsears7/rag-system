@@ -18,9 +18,10 @@ Environment:
 
 from __future__ import annotations
 
-import time
-import sys
+import contextlib
 import os
+import sys
+import time
 
 # ── Streamlit guard ───────────────────────────────────────────────────────────
 try:
@@ -40,13 +41,23 @@ st.set_page_config(
 # ── Imports (after streamlit) ─────────────────────────────────────────────────
 sys.path.insert(0, os.path.dirname(__file__))
 
-from config import settings
-from models import QueryMode, QueryRequest
+from pathlib import Path  # noqa: E402
+
+from config import settings  # noqa: E402
+from models import QueryMode, QueryRequest  # noqa: E402
+
+
+@st.cache_resource(show_spinner="Loading LLM backend…")
+def _get_backend_cached():
+    from core.generation import get_backend
+
+    return get_backend()
 
 
 # ── CSS ───────────────────────────────────────────────────────────────────────
 
-st.markdown("""
+st.markdown(
+    """
 <style>
 .source-card {
     background: #1e1e2e;
@@ -115,10 +126,13 @@ st.markdown("""
     border: 1px solid #313244;
 }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
 
 def score_color(score: float, max_score: float = 1.0) -> str:
     ratio = score / max_score
@@ -137,7 +151,8 @@ def render_source_card(source, idx: int) -> None:
     if not excerpt and hasattr(source, "chunk_text"):
         excerpt = source.chunk_text[:300]
 
-    st.markdown(f"""
+    st.markdown(
+        f"""
     <div class="source-card">
         <div class="source-header">
             [{idx}] {source.source}
@@ -146,14 +161,17 @@ def render_source_card(source, idx: int) -> None:
         </div>
         <div style="color:#cdd6f4; margin-top:4px">{excerpt[:400] if excerpt else "(no excerpt)"}</div>
     </div>
-    """, unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_sufficiency_bar(score: float, label: str = "Context Sufficiency") -> None:
     """Render an animated sufficiency confidence bar."""
     color = "#a6e3a1" if score >= 0.6 else ("#f9e2af" if score >= 0.4 else "#f38ba8")
     pct = int(score * 100)
-    st.markdown(f"""
+    st.markdown(
+        f"""
     <div style="margin:8px 0">
         <small style="color:#a6adc8">{label}</small>
         <div class="confidence-meter">
@@ -161,13 +179,16 @@ def render_sufficiency_bar(score: float, label: str = "Context Sufficiency") -> 
         </div>
         <small style="color:{color}; font-weight:bold">{pct}%</small>
     </div>
-    """, unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
 
 def get_collections() -> list[str]:
     """List available ChromaDB collections."""
     try:
         from core.ingestion import get_chroma_client
+
         client = get_chroma_client()
         colls = client.list_collections()
         return [c.name for c in colls] if colls else ["default"]
@@ -176,6 +197,7 @@ def get_collections() -> list[str]:
 
 
 # ── Eval Dashboard page ───────────────────────────────────────────────────────
+
 
 def _render_eval_page() -> None:
     """Render the Eval Dashboard page — benchmark results + live eval."""
@@ -190,17 +212,29 @@ def _render_eval_page() -> None:
     st.caption("Ran on 5 synthetic QA pairs · 3 documents · Claude Sonnet backend")
 
     import pandas as pd
+
     bench_data = {
-        "Configuration":     ["Naive (dense-only)", "Hybrid (dense+BM25+RRF)", "Hybrid + reranking", "Full stack (hybrid+rerank+HyDE)"],
-        "Recall@K":          [0.80, 0.80, 0.80, 1.00],
-        "Answer Relevancy":  [0.54, 0.53, 0.53, 0.56],
-        "Latency (p50)":     ["2,548ms", "2,870ms", "3,520ms", "11,684ms"],
-        "Notes":             ["Baseline", "+20ms, broader recall", "+650ms, better precision", "Perfect recall, 4.6× slower"],
+        "Configuration": [
+            "Naive (dense-only)",
+            "Hybrid (dense+BM25+RRF)",
+            "Hybrid + reranking",
+            "Full stack (hybrid+rerank+HyDE)",
+        ],
+        "Recall@K": [0.80, 0.80, 0.80, 1.00],
+        "Answer Relevancy": [0.54, 0.53, 0.53, 0.56],
+        "Latency (p50)": ["2,548ms", "2,870ms", "3,520ms", "11,684ms"],
+        "Notes": [
+            "Baseline",
+            "+20ms, broader recall",
+            "+650ms, better precision",
+            "Perfect recall, 4.6× slower",
+        ],
     }
     df = pd.DataFrame(bench_data)
     st.dataframe(
-        df.style.highlight_max(subset=["Recall@K", "Answer Relevancy"], color="#1e3a1e")
-                .highlight_min(subset=["Recall@K", "Answer Relevancy"], color="#3a1e1e"),
+        df.style.highlight_max(
+            subset=["Recall@K", "Answer Relevancy"], color="#1e3a1e"
+        ).highlight_min(subset=["Recall@K", "Answer Relevancy"], color="#3a1e1e"),
         use_container_width=True,
         hide_index=True,
     )
@@ -219,9 +253,9 @@ def _render_eval_page() -> None:
         "Add expected answers to unlock Faithfulness scoring."
     )
 
-    from core.generation import get_backend, answer_question
     from core.evaluation import answer_relevancy_score, faithfulness_score
-    from models import EvalSample, QueryMode, QueryRequest
+    from core.generation import answer_question
+    from models import QueryMode, QueryRequest
 
     if "eval_questions" not in st.session_state:
         st.session_state["eval_questions"] = []
@@ -229,21 +263,25 @@ def _render_eval_page() -> None:
     # Add a question
     with st.form("add_eval_q", clear_on_submit=True):
         eq = st.text_input("Question", placeholder="e.g. What is the main argument?")
-        ea = st.text_input("Expected answer (optional — enables Faithfulness scoring)", placeholder="Leave blank to skip")
+        ea = st.text_input(
+            "Expected answer (optional — enables Faithfulness scoring)",
+            placeholder="Leave blank to skip",
+        )
         ec = st.selectbox("Collection to test", get_collections(), key="eval_collection")
-        if st.form_submit_button("Add question"):
-            if eq.strip():
-                st.session_state["eval_questions"].append({
+        if st.form_submit_button("Add question") and eq.strip():
+            st.session_state["eval_questions"].append(
+                {
                     "question": eq.strip(),
                     "expected_answer": ea.strip(),
                     "collection": ec,
-                })
-                st.success("Added.")
+                }
+            )
+            st.success("Added.")
 
     if st.session_state["eval_questions"]:
         st.markdown(f"**{len(st.session_state['eval_questions'])} question(s) queued**")
         for i, q in enumerate(st.session_state["eval_questions"]):
-            st.markdown(f"{i+1}. {q['question']} *(collection: {q['collection']})*")
+            st.markdown(f"{i + 1}. {q['question']} *(collection: {q['collection']})*")
 
         col_run, col_clear = st.columns([1, 1])
         with col_run:
@@ -255,11 +293,14 @@ def _render_eval_page() -> None:
                 st.rerun()
 
         if run_eval:
-            backend = get_backend()
+            backend = _get_backend_cached()
             results = []
             prog = st.progress(0.0, "Running eval…")
             for idx, q in enumerate(st.session_state["eval_questions"]):
-                prog.progress((idx) / len(st.session_state["eval_questions"]), f"Question {idx+1}/{len(st.session_state['eval_questions'])}…")
+                prog.progress(
+                    (idx) / len(st.session_state["eval_questions"]),
+                    f"Question {idx + 1}/{len(st.session_state['eval_questions'])}…",
+                )
                 try:
                     req = QueryRequest(
                         question=q["question"],
@@ -274,24 +315,30 @@ def _render_eval_page() -> None:
                     faith = None
                     if q["expected_answer"]:
                         chunks = [s.excerpt for s in resp.sources if s.excerpt]
-                        faith = faithfulness_score(q["question"], resp.answer, chunks, backend.complete_raw)
-                    results.append({
-                        "Question": q["question"][:60],
-                        "Answer Relevancy": round(relevancy, 3),
-                        "Faithfulness (1-5)": round(faith, 1) if faith else "—",
-                        "Sources": len(resp.sources),
-                        "Latency (ms)": round(latency),
-                        "Answer preview": resp.answer[:120] + "…",
-                    })
+                        faith = faithfulness_score(
+                            q["question"], resp.answer, chunks, backend.complete_raw
+                        )
+                    results.append(
+                        {
+                            "Question": q["question"][:60],
+                            "Answer Relevancy": round(relevancy, 3),
+                            "Faithfulness (1-5)": round(faith, 1) if faith else "—",
+                            "Sources": len(resp.sources),
+                            "Latency (ms)": round(latency),
+                            "Answer preview": resp.answer[:120] + "…",
+                        }
+                    )
                 except Exception as e:
-                    results.append({
-                        "Question": q["question"][:60],
-                        "Answer Relevancy": "error",
-                        "Faithfulness (1-5)": "error",
-                        "Sources": 0,
-                        "Latency (ms)": 0,
-                        "Answer preview": str(e)[:80],
-                    })
+                    results.append(
+                        {
+                            "Question": q["question"][:60],
+                            "Answer Relevancy": "error",
+                            "Faithfulness (1-5)": "error",
+                            "Sources": 0,
+                            "Latency (ms)": 0,
+                            "Answer preview": str(e)[:80],
+                        }
+                    )
             prog.progress(1.0, "Done.")
             st.session_state["eval_results"] = results
 
@@ -305,20 +352,33 @@ def _render_eval_page() -> None:
         if numeric:
             avg_rel = sum(r["Answer Relevancy"] for r in numeric) / len(numeric)
             avg_lat = sum(r["Latency (ms)"] for r in numeric) / len(numeric)
-            faith_scores = [r["Faithfulness (1-5)"] for r in numeric if isinstance(r["Faithfulness (1-5)"], float)]
+            faith_scores = [
+                r["Faithfulness (1-5)"]
+                for r in numeric
+                if isinstance(r["Faithfulness (1-5)"], float)
+            ]
             c1, c2, c3 = st.columns(3)
             c1.metric("Avg Answer Relevancy", f"{avg_rel:.3f}")
             c2.metric("Avg Latency", f"{avg_lat:.0f}ms")
             if faith_scores:
-                c3.metric("Avg Faithfulness", f"{sum(faith_scores)/len(faith_scores):.1f}/5")
+                c3.metric("Avg Faithfulness", f"{sum(faith_scores) / len(faith_scores):.1f}/5")
 
 
 # ── Second Brain page ─────────────────────────────────────────────────────────
 
+
 def _render_brain_page() -> None:
     """Render the Personal Second Brain page."""
     from datetime import datetime as _dt
-    from core.brain import add_note, add_source, query_brain, list_sources, get_all_tags, daily_digest
+
+    from core.brain import (
+        add_note,
+        add_source,
+        daily_digest,
+        get_all_tags,
+        list_sources,
+        query_brain,
+    )
 
     st.title("Second Brain — Personal Knowledge Base")
     st.caption(
@@ -332,19 +392,25 @@ def _render_brain_page() -> None:
     with cap_tab:
         st.subheader("Add to Your Brain")
         capture_type = st.radio("What are you adding?", ["Note", "File", "URL"], horizontal=True)
-        tags_input = st.text_input("Tags (comma-separated)", placeholder="ai, research, finance", key="brain_tags_input")
+        tags_input = st.text_input(
+            "Tags (comma-separated)", placeholder="ai, research, finance", key="brain_tags_input"
+        )
         tags = [t.strip().lower() for t in tags_input.split(",") if t.strip()]
 
         if capture_type == "Note":
             note_title = st.text_input("Title", placeholder="My note title", key="brain_note_title")
-            note_text = st.text_area("Note", placeholder="Write your note here…", height=200, key="brain_note_text")
+            note_text = st.text_area(
+                "Note", placeholder="Write your note here…", height=200, key="brain_note_text"
+            )
             if st.button("Save Note", type="primary", key="brain_save_note"):
                 if note_text.strip():
                     with st.spinner("Saving…"):
                         try:
                             result = add_note(note_text.strip(), title=note_title, tags=tags)
                             if result.chunks_added > 0:
-                                st.success(f"Saved! {result.chunks_added} chunk(s) added to your brain.")
+                                st.success(
+                                    f"Saved! {result.chunks_added} chunk(s) added to your brain."
+                                )
                             else:
                                 st.info("Already in your brain (duplicate content).")
                         except Exception as e:
@@ -353,10 +419,16 @@ def _render_brain_page() -> None:
                     st.warning("Note is empty.")
 
         elif capture_type == "File":
-            uploaded = st.file_uploader("Upload a file", type=["pdf", "txt", "md", "docx"], key="brain_file_upload")
-            file_title = st.text_input("Title (optional, defaults to filename)", key="brain_file_title")
+            uploaded = st.file_uploader(
+                "Upload a file", type=["pdf", "txt", "md", "docx"], key="brain_file_upload"
+            )
+            file_title = st.text_input(
+                "Title (optional, defaults to filename)", key="brain_file_title"
+            )
             if st.button("Add File", type="primary", key="brain_add_file") and uploaded:
-                import tempfile as _tf, os as _os
+                import os as _os
+                import tempfile as _tf
+
                 with st.spinner(f"Processing '{uploaded.name}'…"):
                     try:
                         suffix = Path(uploaded.name).suffix
@@ -364,11 +436,15 @@ def _render_brain_page() -> None:
                             f.write(uploaded.getvalue())
                             tmp_path = f.name
                         try:
-                            result = add_source(tmp_path, tags=tags, title=file_title or uploaded.name)
+                            result = add_source(
+                                tmp_path, tags=tags, title=file_title or uploaded.name
+                            )
                         finally:
                             _os.unlink(tmp_path)
                         if result.chunks_added > 0:
-                            st.success(f"Added {result.chunks_added} chunk(s) from '{uploaded.name}'.")
+                            st.success(
+                                f"Added {result.chunks_added} chunk(s) from '{uploaded.name}'."
+                            )
                         else:
                             st.info("Already in your brain (duplicate content).")
                     except Exception as e:
@@ -380,7 +456,9 @@ def _render_brain_page() -> None:
             if st.button("Add URL", type="primary", key="brain_add_url") and url_input.strip():
                 with st.spinner(f"Fetching '{url_input}'…"):
                     try:
-                        result = add_source(url_input.strip(), tags=tags, title=url_title or url_input)
+                        result = add_source(
+                            url_input.strip(), tags=tags, title=url_title or url_input
+                        )
                         if result.chunks_added > 0:
                             st.success(f"Added {result.chunks_added} chunk(s) from URL.")
                         else:
@@ -397,10 +475,14 @@ def _render_brain_page() -> None:
 
         col_tags, col_time = st.columns(2)
         with col_tags:
-            filter_tags_str = st.text_input("Filter by tags", placeholder="ai, finance", key="brain_filter_tags")
+            filter_tags_str = st.text_input(
+                "Filter by tags", placeholder="ai, finance", key="brain_filter_tags"
+            )
         with col_time:
             time_range = st.selectbox(
-                "Time range", ["All time", "Today", "Last 7 days", "Last 30 days"], key="brain_time_range"
+                "Time range",
+                ["All time", "Today", "Last 7 days", "Last 30 days"],
+                key="brain_time_range",
             )
 
         filter_tags = [t.strip() for t in filter_tags_str.split(",") if t.strip()]
@@ -517,7 +599,9 @@ with st.sidebar:
     )
 
     if uploaded_files:
-        import tempfile, pathlib
+        import pathlib
+        import tempfile
+
         from core.ingestion import ingest_document
 
         for uf in uploaded_files:
@@ -552,7 +636,9 @@ with st.sidebar:
                 err = st.session_state.get(f"ingest_error_{uf.name}", "unknown error")
                 st.error(f"{uf.name}: ingest failed — {err}")
             elif chunks == 0:
-                st.warning(f"{uf.name}: 0 chunks extracted. If this is a scanned/image PDF, text extraction won't work — try a text-based PDF or TXT file.")
+                st.warning(
+                    f"{uf.name}: 0 chunks extracted. If this is a scanned/image PDF, text extraction won't work — try a text-based PDF or TXT file."
+                )
             else:
                 st.success(f"{uf.name}: {chunks} chunks indexed ✓")
                 total_chunks += chunks
@@ -573,7 +659,11 @@ with st.sidebar:
     collections = get_collections()
     if _upload_collection and _upload_collection not in collections:
         collections = [_upload_collection] + collections
-    default_idx = collections.index(_upload_collection) if _upload_collection and _upload_collection in collections else 0
+    default_idx = (
+        collections.index(_upload_collection)
+        if _upload_collection and _upload_collection in collections
+        else 0
+    )
     collection = st.selectbox("Collection", collections, index=default_idx)
 
     st.divider()
@@ -582,7 +672,17 @@ with st.sidebar:
     st.subheader("Query Mode")
     mode = st.radio(
         "Mode",
-        options=["Hybrid RAG", "Chat", "Compare Docs", "CoT-RAG", "TTRAG", "Speculative RAG", "A-RAG", "Agentic RAG", "Compare All"],
+        options=[
+            "Hybrid RAG",
+            "Chat",
+            "Compare Docs",
+            "CoT-RAG",
+            "TTRAG",
+            "Speculative RAG",
+            "A-RAG",
+            "Agentic RAG",
+            "Compare All",
+        ],
         index=0,
         help=(
             "**Hybrid RAG:** Dense+BM25+RRF with cross-encoder reranking — streams response token by token\n\n"
@@ -609,7 +709,8 @@ with st.sidebar:
 
     st.divider()
     if mode == "Chat":
-        from core.chat_store import list_sessions, new_session, delete_session
+        from core.chat_store import list_sessions, new_session
+
         if st.button("New conversation", use_container_width=True):
             st.session_state.pop("chat_session_id", None)
             st.session_state.pop("conv_memory", None)
@@ -682,7 +783,7 @@ if run_btn and question.strip():
         st.subheader("Mode Comparison")
         col_naive, col_hybrid, col_cot = st.columns(3)
 
-        from core.generation import answer_question, get_backend
+        from core.generation import answer_question
         from core.retrieval import retrieve
 
         # Naive RAG (dense only, no reranking)
@@ -691,8 +792,10 @@ if run_btn and question.strip():
             with st.spinner("Retrieving…"):
                 t0 = time.perf_counter()
                 naive_req = QueryRequest(
-                    question=question, collection=collection,
-                    top_k=top_k, mode=QueryMode.DENSE,
+                    question=question,
+                    collection=collection,
+                    top_k=top_k,
+                    mode=QueryMode.DENSE,
                 )
                 try:
                     resp = answer_question(naive_req)
@@ -706,8 +809,10 @@ if run_btn and question.strip():
             st.markdown("**Hybrid RAG** (dense+BM25+rerank)")
             with st.spinner("Retrieving…"):
                 hybrid_req = QueryRequest(
-                    question=question, collection=collection,
-                    top_k=top_k, mode=QueryMode.HYBRID,
+                    question=question,
+                    collection=collection,
+                    top_k=top_k,
+                    mode=QueryMode.HYBRID,
                 )
                 try:
                     resp = answer_question(hybrid_req)
@@ -722,7 +827,8 @@ if run_btn and question.strip():
             with st.spinner("Decomposing + retrieving…"):
                 try:
                     from core.cot_rag import run_cot_rag
-                    backend = get_backend()
+
+                    backend = _get_backend_cached()
                     cot_result = run_cot_rag(
                         question=question,
                         collection=collection,
@@ -732,7 +838,9 @@ if run_btn and question.strip():
                         top_k_per_step=top_k // 2 or 2,
                     )
                     st.success(cot_result.answer[:600])
-                    st.caption(f"Latency: {cot_result.latency_ms:.0f}ms | Steps: {cot_result.num_steps} | Chunks: {cot_result.total_chunks}")
+                    st.caption(
+                        f"Latency: {cot_result.latency_ms:.0f}ms | Steps: {cot_result.num_steps} | Chunks: {cot_result.total_chunks}"
+                    )
                 except Exception as e:
                     st.error(f"Error: {e}")
 
@@ -760,37 +868,44 @@ if run_btn and question.strip():
                 file_b = st.selectbox("Document B", [f for f in files if f != file_a], key="cmp_b")
 
             if file_a and file_b:
-                from core.generation import get_backend, stream_from_context, extract_sources, SYSTEM_PROMPT, build_user_prompt
-                from core.retrieval import retrieve
+                from core.generation import (
+                    SYSTEM_PROMPT,
+                    build_user_prompt,
+                    extract_sources,
+                    stream_from_context,
+                )
                 from core.ingestion import get_or_create_collection
+                from core.retrieval import retrieve
                 from models import QueryMode, QueryRequest
 
-                backend = get_backend()
+                backend = _get_backend_cached()
 
-                def _retrieve_for_source(src_filename: str) -> "RetrievalContext":  # type: ignore[name-defined]  # noqa: F821
+                def _retrieve_for_source(src_filename: str) -> RetrievalContext:  # type: ignore[name-defined]  # noqa: F821
                     col = get_or_create_collection("user_upload")
-                    try:
-                        res = col.query(
+                    with contextlib.suppress(Exception):
+                        col.query(
                             query_embeddings=[backend.complete_raw],  # placeholder — use embedding
                             n_results=min(top_k, col.count()),
                             where={"source_file": {"$contains": src_filename}},
                             include=["documents", "metadatas", "distances"],
                         )
-                    except Exception:
-                        res = None
 
                     req = QueryRequest(
-                        question=question, collection="user_upload",
-                        top_k=top_k, mode=QueryMode.HYBRID,
+                        question=question,
+                        collection="user_upload",
+                        top_k=top_k,
+                        mode=QueryMode.HYBRID,
                     )
                     from core.retrieval import retrieve as _retrieve
-                    from core.ingestion import embed_texts
+
                     # Filter after retrieval by source filename
                     ctx = _retrieve(req, generate_fn=backend.complete_raw)
                     from models import RetrievalContext
+
                     filtered = [r for r in ctx.results if src_filename in r.source]
                     return RetrievalContext(
-                        query=question, results=filtered[:top_k],
+                        query=question,
+                        results=filtered[:top_k],
                         query_mode=QueryMode.HYBRID,
                     )
 
@@ -832,13 +947,12 @@ if run_btn and question.strip():
         # ── CoT-RAG mode ─────────────────────────────────────────────────────
         st.subheader("Chain-of-Thought RAG")
 
-        from core.generation import get_backend
-        from core.retrieval import retrieve
         from core.cot_rag import run_cot_rag
+        from core.retrieval import retrieve
 
         with st.spinner("Decomposing question into reasoning steps…"):
             try:
-                backend = get_backend()
+                backend = _get_backend_cached()
                 cot_result = run_cot_rag(
                     question=question,
                     collection=collection,
@@ -859,9 +973,12 @@ if run_btn and question.strip():
 
                 # Reasoning trace
                 if show_cot_trace and cot_result.reasoning_steps:
-                    with st.expander(f"Reasoning Trace — {cot_result.num_steps} steps", expanded=True):
+                    with st.expander(
+                        f"Reasoning Trace — {cot_result.num_steps} steps", expanded=True
+                    ):
                         for step in cot_result.reasoning_steps:
-                            st.markdown(f"""
+                            st.markdown(
+                                f"""
                             <div class="step-card">
                                 <div class="step-number">Step {step.step_number}: {step.thought}</div>
                                 <div style="color:#89dceb; font-size:0.85em; margin:4px 0">
@@ -875,7 +992,9 @@ if run_btn and question.strip():
                                     <strong>Finding:</strong> {step.intermediate}
                                 </div>
                             </div>
-                            """, unsafe_allow_html=True)
+                            """,
+                                unsafe_allow_html=True,
+                            )
 
                 # Final answer
                 st.markdown("### Answer")
@@ -896,7 +1015,9 @@ if run_btn and question.strip():
 
             except Exception as e:
                 st.error(f"CoT-RAG failed: {e}")
-                import traceback, logging as _logging
+                import logging as _logging
+                import traceback
+
                 _logging.getLogger(__name__).error(traceback.format_exc())
                 with st.expander("Technical details"):
                     st.code(traceback.format_exc().split("site-packages")[0])
@@ -910,11 +1031,11 @@ if run_btn and question.strip():
 
         with st.spinner("Iterative retrieval in progress…"):
             try:
-                from core.ttrag import run_ttrag
+                from core.generation import SYSTEM_PROMPT, build_user_prompt
                 from core.retrieval import retrieve
-                from core.generation import get_backend, build_user_prompt, SYSTEM_PROMPT
+                from core.ttrag import run_ttrag
 
-                backend = get_backend()
+                backend = _get_backend_cached()
 
                 def _generate(q: str, ctx) -> tuple[str, int]:
                     prompt = build_user_prompt(ctx)
@@ -934,11 +1055,18 @@ if run_btn and question.strip():
 
                 # Iteration trace
                 if ttrag_result.iterations:
-                    with st.expander(f"Iteration Trace — {ttrag_result.num_iterations} iterations", expanded=True):
+                    with st.expander(
+                        f"Iteration Trace — {ttrag_result.num_iterations} iterations", expanded=True
+                    ):
                         for it in ttrag_result.iterations:
                             suf_pct = f"{it.sufficiency.overall_score:.0%}"
-                            color = "green" if it.sufficiency.is_sufficient else ("orange" if it.sufficiency.overall_score >= 0.35 else "red")
-                            st.markdown(f"""
+                            color = (
+                                "green"
+                                if it.sufficiency.is_sufficient
+                                else ("orange" if it.sufficiency.overall_score >= 0.35 else "red")
+                            )
+                            st.markdown(
+                                f"""
                             <div class="step-card">
                                 <div class="step-number">Iteration {it.iteration}</div>
                                 <div style="color:#89dceb; font-size:0.85em; margin:4px 0">
@@ -950,7 +1078,9 @@ if run_btn and question.strip():
                                     {f" &nbsp;|&nbsp; Rewrite reason: {it.rewrite_reason}" if it.iteration > 1 else ""}
                                 </div>
                             </div>
-                            """, unsafe_allow_html=True)
+                            """,
+                                unsafe_allow_html=True,
+                            )
 
                 st.markdown("### Answer")
                 st.markdown(ttrag_result.answer)
@@ -965,7 +1095,9 @@ if run_btn and question.strip():
 
             except Exception as e:
                 st.error(f"TTRAG failed: {e}")
-                import traceback, logging as _logging
+                import logging as _logging
+                import traceback
+
                 _logging.getLogger(__name__).error(traceback.format_exc())
                 with st.expander("Technical details"):
                     st.code(traceback.format_exc().split("site-packages")[0])
@@ -978,11 +1110,10 @@ if run_btn and question.strip():
 
         with st.spinner(f"Generating {num_drafts} speculative drafts…"):
             try:
-                from core.speculative_rag import run_speculative_rag
                 from core.retrieval import retrieve
-                from core.generation import get_backend
+                from core.speculative_rag import run_speculative_rag
 
-                backend = get_backend()
+                backend = _get_backend_cached()
 
                 spec_result = run_speculative_rag(
                     question=question,
@@ -995,13 +1126,20 @@ if run_btn and question.strip():
                 )
 
                 # Draft comparison table
-                with st.expander(f"Draft Comparison — {spec_result.num_drafts} drafts", expanded=True):
+                with st.expander(
+                    f"Draft Comparison — {spec_result.num_drafts} drafts", expanded=True
+                ):
                     for d in spec_result.all_drafts:
                         selected = d.draft_id == spec_result.selected_draft_id
                         border = "#a6e3a1" if selected else "#313244"
                         label = " ✓ Selected" if selected else ""
-                        conf_color = "#a6e3a1" if d.confidence_score >= 0.7 else ("#f9e2af" if d.confidence_score >= 0.4 else "#f38ba8")
-                        st.markdown(f"""
+                        conf_color = (
+                            "#a6e3a1"
+                            if d.confidence_score >= 0.7
+                            else ("#f9e2af" if d.confidence_score >= 0.4 else "#f38ba8")
+                        )
+                        st.markdown(
+                            f"""
                         <div class="source-card" style="border-left-color:{border}">
                             <div class="source-header">
                                 Draft {d.draft_id}{label} &nbsp;
@@ -1010,9 +1148,11 @@ if run_btn and question.strip():
                                 </span>
                                 &nbsp; <span style="color:#6c7086; font-size:0.8em">{len(d.chunks)} chunks · {d.latency_ms:.0f}ms</span>
                             </div>
-                            <div style="color:#cdd6f4; margin-top:6px">{d.answer[:300]}{'…' if len(d.answer) > 300 else ''}</div>
+                            <div style="color:#cdd6f4; margin-top:6px">{d.answer[:300]}{"…" if len(d.answer) > 300 else ""}</div>
                         </div>
-                        """, unsafe_allow_html=True)
+                        """,
+                            unsafe_allow_html=True,
+                        )
 
                 st.markdown("### Selected Answer")
                 st.markdown(spec_result.answer)
@@ -1025,7 +1165,9 @@ if run_btn and question.strip():
 
             except Exception as e:
                 st.error(f"Speculative RAG failed: {e}")
-                import traceback, logging as _logging
+                import logging as _logging
+                import traceback
+
                 _logging.getLogger(__name__).error(traceback.format_exc())
                 with st.expander("Technical details"):
                     st.code(traceback.format_exc().split("site-packages")[0])
@@ -1038,11 +1180,10 @@ if run_btn and question.strip():
 
         with st.spinner("Agent selecting retrieval interfaces…"):
             try:
-                from core.arag import run_arag, RETRIEVAL_TOOLS
+                from core.arag import run_arag
                 from core.retrieval import retrieve
-                from core.generation import get_backend
 
-                backend = get_backend()
+                backend = _get_backend_cached()
 
                 arag_result = run_arag(
                     question=question,
@@ -1056,7 +1197,10 @@ if run_btn and question.strip():
 
                 # Step trace
                 if arag_result.steps:
-                    with st.expander(f"Retrieval Interface Decisions — {arag_result.num_steps} steps", expanded=True):
+                    with st.expander(
+                        f"Retrieval Interface Decisions — {arag_result.num_steps} steps",
+                        expanded=True,
+                    ):
                         for s in arag_result.steps:
                             tool_color = {
                                 "keyword_search": "#f9e2af",
@@ -1064,7 +1208,8 @@ if run_btn and question.strip():
                                 "hybrid_search": "#cba6f7",
                                 "read_section": "#a6e3a1",
                             }.get(s.tool_chosen, "#cdd6f4")
-                            st.markdown(f"""
+                            st.markdown(
+                                f"""
                             <div class="step-card">
                                 <div class="step-number">Step {s.step}</div>
                                 <div style="margin:4px 0">
@@ -1076,7 +1221,9 @@ if run_btn and question.strip():
                                     {f" &nbsp;|&nbsp; {s.reasoning[:80]}" if s.reasoning else ""}
                                 </div>
                             </div>
-                            """, unsafe_allow_html=True)
+                            """,
+                                unsafe_allow_html=True,
+                            )
 
                 st.markdown("### Answer")
                 st.markdown(arag_result.answer)
@@ -1090,7 +1237,9 @@ if run_btn and question.strip():
 
             except Exception as e:
                 st.error(f"A-RAG failed: {e}")
-                import traceback, logging as _logging
+                import logging as _logging
+                import traceback
+
                 _logging.getLogger(__name__).error(traceback.format_exc())
                 with st.expander("Technical details"):
                     st.code(traceback.format_exc().split("site-packages")[0])
@@ -1103,13 +1252,14 @@ if run_btn and question.strip():
             try:
                 from core.agent import run_agent
                 from core.retrieval import retrieve
-                from core.generation import get_backend
-                backend = get_backend()
+
+                backend = _get_backend_cached()
 
                 # sql_fn signature for agent: (question: str) -> str
                 sql_fn = None
                 if settings.sql_database_url:
                     from core.sql_retrieval import query_natural_language as _sql_fn
+
                     def sql_fn(q: str) -> str:  # type: ignore[misc]
                         return _sql_fn(q)
 
@@ -1122,26 +1272,31 @@ if run_btn and question.strip():
 
                 # Tool call trace
                 if show_agent_trace and agent_result.tool_calls:
-                    with st.expander(f"Tool Call Trace — {len(agent_result.tool_calls)} calls", expanded=True):
+                    with st.expander(
+                        f"Tool Call Trace — {len(agent_result.tool_calls)} calls", expanded=True
+                    ):
                         for i, call in enumerate(agent_result.tool_calls, 1):
                             # ToolCall is a dataclass with .tool_name, .tool_input, .result
                             if hasattr(call, "tool_name"):
-                                tool_name   = call.tool_name
-                                tool_input  = str(call.tool_input)[:200]
+                                tool_name = call.tool_name
+                                tool_input = str(call.tool_input)[:200]
                                 tool_output = str(call.result)[:300]
-                                latency     = f"{call.latency_ms:.0f}ms"
+                                latency = f"{call.latency_ms:.0f}ms"
                             else:
                                 # Fallback for dict format (from API)
-                                tool_name   = call.get("tool", "unknown")
-                                tool_input  = str(call.get("input", {}))[:200]
+                                tool_name = call.get("tool", "unknown")
+                                tool_input = str(call.get("input", {}))[:200]
                                 tool_output = str(call.get("output", ""))[:300]
-                                latency     = ""
-                            st.markdown(f"""
+                                latency = ""
+                            st.markdown(
+                                f"""
                             <div class="tool-call">
                                 [{i}] <strong>{tool_name}</strong>({tool_input})<br>
                                 → {tool_output} {latency}
                             </div>
-                            """, unsafe_allow_html=True)
+                            """,
+                                unsafe_allow_html=True,
+                            )
 
                 st.markdown("### Answer")
                 st.markdown(agent_result.answer)
@@ -1154,17 +1309,19 @@ if run_btn and question.strip():
 
             except Exception as e:
                 st.error(f"Agent failed: {e}")
-                import traceback, logging as _logging
+                import logging as _logging
+                import traceback
+
                 _logging.getLogger(__name__).error(traceback.format_exc())
                 with st.expander("Technical details"):
                     st.code(traceback.format_exc().split("site-packages")[0])
 
     elif mode == "Chat":
         # ── Multi-turn Chat mode (persistent) ────────────────────────────────
-        from core.generation import get_backend, stream_from_context, extract_sources
-        from core.retrieval import retrieve
+        from core.chat_store import load_memory, new_session, save_turn
         from core.conversation import ConversationMemory, ConversationTurn
-        from core.chat_store import new_session, save_turn, load_memory
+        from core.generation import extract_sources, stream_from_context
+        from core.retrieval import retrieve
 
         # Initialise or resume session
         if "chat_session_id" not in st.session_state:
@@ -1182,7 +1339,7 @@ if run_btn and question.strip():
             st.session_state["chat_history"] = hist
 
         memory: ConversationMemory = st.session_state["conv_memory"]
-        backend = get_backend()
+        backend = _get_backend_cached()
 
         # Display conversation history
         for role, text, sources in st.session_state["chat_history"]:
@@ -1204,15 +1361,23 @@ if run_btn and question.strip():
                 mode=QueryMode.HYBRID,
             )
             from core.generation import make_crag_evaluator
-            context = retrieve(req, generate_fn=backend.complete_raw,
-                               evaluate_fn=make_crag_evaluator(backend) if settings.use_hybrid_search else None)
+
+            context = retrieve(
+                req,
+                generate_fn=backend.complete_raw,
+                evaluate_fn=make_crag_evaluator(backend) if settings.use_hybrid_search else None,
+            )
 
             # Sufficiency check
             if enable_sufficiency and not context.is_empty:
                 from core.sufficient_context import check_sufficiency
-                suf = check_sufficiency(question=resolved_q, context=context,
-                                        llm_fn=backend.complete_raw if enable_self_rating else None,
-                                        enable_self_rating=enable_self_rating)
+
+                suf = check_sufficiency(
+                    question=resolved_q,
+                    context=context,
+                    llm_fn=backend.complete_raw if enable_self_rating else None,
+                    enable_self_rating=enable_self_rating,
+                )
                 render_sufficiency_bar(suf.overall_score)
                 if suf.recommendation == "abstain":
                     st.error(f"Insufficient context ({suf.overall_score:.0%}): {suf.explanation}")
@@ -1237,7 +1402,8 @@ if run_btn and question.strip():
 
             # Persist to memory + SQLite
             turn = ConversationTurn(
-                question=resolved_q, answer=answer,
+                question=resolved_q,
+                answer=answer,
                 sources=[s.source for s in sources],
                 collection=collection,
             )
@@ -1249,7 +1415,9 @@ if run_btn and question.strip():
 
         except Exception as e:
             st.error(f"Chat failed: {e}")
-            import traceback, logging as _logging
+            import logging as _logging
+            import traceback
+
             _logging.getLogger(__name__).error(traceback.format_exc())
             with st.expander("Technical details"):
                 st.code(traceback.format_exc().split("site-packages")[0])
@@ -1258,7 +1426,7 @@ if run_btn and question.strip():
         # ── Hybrid RAG (default, streaming) ──────────────────────────────────
         st.subheader("Hybrid RAG Answer")
 
-        from core.generation import get_backend, stream_from_context, extract_sources
+        from core.generation import extract_sources, stream_from_context
         from core.retrieval import retrieve
         from core.sufficient_context import check_sufficiency
 
@@ -1269,9 +1437,10 @@ if run_btn and question.strip():
                 top_k=top_k,
                 mode=QueryMode.HYBRID,
             )
-            backend = get_backend()
+            backend = _get_backend_cached()
 
             from core.generation import make_crag_evaluator
+
             generate_fn = backend.complete_raw
             evaluate_fn = make_crag_evaluator(backend) if settings.use_hybrid_search else None
             context = retrieve(req, generate_fn=generate_fn, evaluate_fn=evaluate_fn)
@@ -1286,17 +1455,21 @@ if run_btn and question.strip():
                 )
                 render_sufficiency_bar(suf.overall_score)
                 col_a, col_b, col_c = st.columns(3)
-                col_a.metric("Density",  f"{suf.density_score:.2f}")
+                col_a.metric("Density", f"{suf.density_score:.2f}")
                 col_b.metric("Coverage", f"{suf.coverage_score:.2f}")
-                col_c.metric("Chunks",   suf.num_chunks)
+                col_c.metric("Chunks", suf.num_chunks)
 
                 if suf.recommendation == "abstain":
                     st.error(f"Insufficient context ({suf.overall_score:.0%}): {suf.explanation}")
                     st.stop()
                 elif suf.recommendation == "web_search":
-                    st.info("Context is limited — consider enabling Web Search Fallback in your .env for broader coverage.")
+                    st.info(
+                        "Context is limited — consider enabling Web Search Fallback in your .env for broader coverage."
+                    )
                 elif suf.recommendation == "retrieve_more":
-                    st.info("Context borderline — answer may be partial. Try increasing top_k or using CoT-RAG mode.")
+                    st.info(
+                        "Context borderline — answer may be partial. Try increasing top_k or using CoT-RAG mode."
+                    )
 
             # Stream the answer
             st.markdown("### Answer")
@@ -1315,8 +1488,8 @@ if run_btn and question.strip():
 
             sources = extract_sources(context)
             m1, m2, m3 = st.columns(3)
-            m1.metric("Latency",  f"{latency_ms:.0f}ms")
-            m2.metric("Sources",  len(sources))
+            m1.metric("Latency", f"{latency_ms:.0f}ms")
+            m2.metric("Sources", len(sources))
             m3.metric("Chunks retrieved", len(context.results))
 
             if sources:
@@ -1327,7 +1500,9 @@ if run_btn and question.strip():
 
         except Exception as e:
             st.error(f"Query failed: {e}")
-            import traceback, logging as _logging
+            import logging as _logging
+            import traceback
+
             _logging.getLogger(__name__).error(traceback.format_exc())
             with st.expander("Technical details"):
                 st.code(traceback.format_exc().split("site-packages")[0])

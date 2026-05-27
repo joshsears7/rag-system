@@ -37,8 +37,9 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
+from datetime import UTC
 
 import numpy as np
 
@@ -50,8 +51,8 @@ class RaptorNode:
     """A node in the RAPTOR tree (either a leaf chunk or a summary)."""
 
     text: str
-    level: int                        # 0 = leaf, 1+ = summary
-    children: list["RaptorNode"] = field(default_factory=list)
+    level: int  # 0 = leaf, 1+ = summary
+    children: list[RaptorNode] = field(default_factory=list)
     embedding: list[float] = field(default_factory=list)
     cluster_id: int = -1
     node_id: str = ""
@@ -66,7 +67,7 @@ class RaptorTree:
     """The complete hierarchical tree for a document collection."""
 
     leaves: list[RaptorNode]
-    all_nodes: list[RaptorNode]       # all levels, for retrieval
+    all_nodes: list[RaptorNode]  # all levels, for retrieval
     root_summaries: list[RaptorNode]  # highest level nodes
     max_level: int = 0
 
@@ -99,7 +100,6 @@ def gaussian_mixture_cluster(
     """
     try:
         from sklearn.mixture import GaussianMixture
-        from sklearn.preprocessing import normalize
 
         n_samples = len(embeddings)
         if n_samples < 2:
@@ -129,7 +129,9 @@ def gaussian_mixture_cluster(
         return labels.tolist()
 
     except ImportError:
-        logger.warning("scikit-learn not installed. Falling back to simple partitioning for RAPTOR.")
+        logger.warning(
+            "scikit-learn not installed. Falling back to simple partitioning for RAPTOR."
+        )
         # Fallback: simple partition into sqrt(n) groups
         n = len(embeddings)
         k = max(2, int(math.sqrt(n)))
@@ -140,12 +142,14 @@ def _reduce_dimensions(embeddings: np.ndarray, target_dim: int = 10) -> np.ndarr
     """Reduce embedding dimensions using UMAP if available, else PCA."""
     try:
         import umap
+
         reducer = umap.UMAP(n_components=target_dim, metric="cosine", random_state=42)
         return reducer.fit_transform(embeddings)
     except ImportError:
         pass
     try:
         from sklearn.decomposition import PCA
+
         pca = PCA(n_components=min(target_dim, embeddings.shape[1], embeddings.shape[0] - 1))
         return pca.fit_transform(embeddings)
     except ImportError:
@@ -180,13 +184,11 @@ def summarize_cluster(
     if level == 1:
         instruction = "Write a concise summary (3-5 sentences) capturing the main points:"
     else:
-        instruction = "Write a high-level abstract (2-3 sentences) of the key themes and conclusions:"
+        instruction = (
+            "Write a high-level abstract (2-3 sentences) of the key themes and conclusions:"
+        )
 
-    prompt = (
-        f"{instruction}\n\n"
-        f"{combined}\n\n"
-        "Summary:"
-    )
+    prompt = f"{instruction}\n\n{combined}\n\nSummary:"
     try:
         summary = llm_fn(prompt).strip()
         logger.debug("RAPTOR L%d cluster %d → %d chars", level, cluster_id, len(summary))
@@ -228,9 +230,7 @@ def build_raptor_tree(
     # Level 0: leaf nodes
     current_nodes = []
     for i, (text, emb) in enumerate(zip(leaf_chunks, leaf_embeddings)):
-        node = RaptorNode(
-            text=text, level=0, embedding=emb, node_id=f"leaf_{i}"
-        )
+        node = RaptorNode(text=text, level=0, embedding=emb, node_id=f"leaf_{i}")
         current_nodes.append(node)
         all_nodes.append(node)
 
@@ -277,7 +277,9 @@ def build_raptor_tree(
 
     logger.info(
         "RAPTOR tree built: %d leaves, %d total nodes, %d levels",
-        len(leaves), len(all_nodes), max_level_reached,
+        len(leaves),
+        len(all_nodes),
+        max_level_reached,
     )
     return RaptorTree(
         leaves=leaves,
@@ -305,8 +307,9 @@ def store_raptor_tree(
     Returns:
         Number of nodes stored
     """
+    from datetime import datetime
+
     from core.ingestion import get_or_create_collection
-    from datetime import datetime, timezone
 
     raptor_collection_name = f"{collection_name}__raptor"
     col = get_or_create_collection(raptor_collection_name)
@@ -319,14 +322,16 @@ def store_raptor_tree(
         ids.append(node.node_id)
         embeddings.append(node.embedding)
         documents.append(node.text)
-        metadatas.append({
-            "level": node.level,
-            "is_leaf": node.is_leaf,
-            "cluster_id": node.cluster_id,
-            "source": source,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "child_count": len(node.children),
-        })
+        metadatas.append(
+            {
+                "level": node.level,
+                "is_leaf": node.is_leaf,
+                "cluster_id": node.cluster_id,
+                "source": source,
+                "timestamp": datetime.now(UTC).isoformat(),
+                "child_count": len(node.children),
+            }
+        )
 
     if ids:
         col.upsert(ids=ids, embeddings=embeddings, documents=documents, metadatas=metadatas)

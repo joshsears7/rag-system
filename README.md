@@ -251,31 +251,55 @@ GET  /metrics             # Prometheus
 
 ## Configuration (`.env`)
 
+**Minimum (free, local):**
+```bash
+LLM_BACKEND=ollama
+# ollama pull llama3.2
+```
+
+**Production (recommended):**
 ```bash
 # Backend
-LLM_BACKEND=ollama           # ollama | claude | openai
-ANTHROPIC_API_KEY=...        # for claude backend
-OPENAI_API_KEY=...           # for openai backend
+LLM_BACKEND=claude
+ANTHROPIC_API_KEY=...          # console.anthropic.com
+
+# Embeddings — MTEB top-ranked English retrieval model
+EMBEDDING_MODEL=BAAI/bge-large-en-v1.5
+EMBEDDING_DEVICE=mps           # or cuda / cpu
 
 # Retrieval
-USE_HYBRID_SEARCH=true       # dense+BM25+RRF
-USE_RERANKER=true            # cross-encoder reranking
-USE_HYDE=false               # hypothetical document embeddings
-TOP_K=6                      # chunks per query
+USE_HYBRID_SEARCH=true         # dense+BM25+RRF
+USE_RERANKER=true              # cross-encoder reranking
+USE_HYDE=true                  # hypothetical document embeddings (+recall)
+USE_MULTI_QUERY=true           # query expansion
+TOP_K=10                       # candidates for reranker
+
+# Contextual Retrieval — Anthropic Nov 2024 (49% fewer retrieval failures)
+USE_CONTEXTUAL_RETRIEVAL=true
+CONTEXTUAL_RETRIEVAL_USE_HAIKU=true   # uses Haiku for cost efficiency
+
+# Chunking
+CHUNK_SIZE=1024
+CHUNK_OVERLAP=128
+USE_SEMANTIC_CHUNKING=true     # sentence-boundary aware
+
+# Generation
+MAX_TOKENS=2048
+TEMPERATURE=0.1                # factual, low-variance answers
 
 # Quality & Safety
-ENABLE_SUFFICIENT_CONTEXT=true        # Google ICLR 2025
-SUFFICIENT_CONTEXT_THRESHOLD=0.45     # abstain below this
-ENABLE_PII_REDACTION=false            # redact before embedding
-ENABLE_INJECTION_DETECTION=true       # scan retrieved chunks
+ENABLE_SUFFICIENT_CONTEXT=true        # Google ICLR 2025 — abstains instead of hallucinating
+SUFFICIENT_CONTEXT_THRESHOLD=0.45
+ENABLE_INJECTION_DETECTION=true       # scan retrieved chunks for override attempts
 ENABLE_AUDIT_LOG=true                 # JSONL audit trail
 
-# Advanced
-USE_CONTEXTUAL_RETRIEVAL=false        # Anthropic Nov 2024 (slower ingest)
-WEB_SEARCH_FALLBACK=false             # fall back to Tavily/DDG
-TAVILY_API_KEY=...
-LANGFUSE_PUBLIC_KEY=...               # semantic tracing
-COT_MAX_STEPS=4                       # CoT-RAG reasoning steps
+# Web Search Fallback (CRAG)
+WEB_SEARCH_FALLBACK=true
+WEB_SEARCH_PROVIDER=duckduckgo        # no key required; or set TAVILY_API_KEY for Tavily
+
+# Observability (optional)
+LANGFUSE_PUBLIC_KEY=...               # cloud.langfuse.com
+LANGFUSE_SECRET_KEY=...
 ```
 
 ---
@@ -341,7 +365,7 @@ Features:
 | Layer | Technology |
 |-------|-----------|
 | Vector DB | ChromaDB 0.5 |
-| Embeddings | sentence-transformers (local, free) |
+| Embeddings | BAAI/bge-large-en-v1.5 — MTEB top-ranked English retrieval (local, free) |
 | Sparse retrieval | rank-bm25 |
 | Reranking | ms-marco-MiniLM cross-encoder |
 | Knowledge graph | NetworkX |

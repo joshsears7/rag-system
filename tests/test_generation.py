@@ -18,7 +18,6 @@ import pytest
 
 from models import QueryMode, QueryRequest, RetrievalContext, RetrievalResult
 
-
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
@@ -26,13 +25,15 @@ def make_retrieval_context(n_results: int = 3, empty: bool = False) -> Retrieval
     results = []
     if not empty:
         for i in range(n_results):
-            results.append(RetrievalResult(
-                chunk_text=f"This is chunk {i} with important information about the topic.",
-                source=f"document_{i}.pdf",
-                similarity_score=0.85 - i * 0.05,
-                chunk_index=i,
-                page_number=i + 1,
-            ))
+            results.append(
+                RetrievalResult(
+                    chunk_text=f"This is chunk {i} with important information about the topic.",
+                    source=f"document_{i}.pdf",
+                    similarity_score=0.85 - i * 0.05,
+                    chunk_index=i,
+                    page_number=i + 1,
+                )
+            )
     return RetrievalContext(
         query="What is the main topic?",
         results=results,
@@ -91,12 +92,16 @@ class TestPromptConstruction:
         from core.generation import SYSTEM_PROMPT
 
         assert "[Source:" in SYSTEM_PROMPT or "cite" in SYSTEM_PROMPT.lower()
-        assert "hallucinate" in SYSTEM_PROMPT.lower() or "outside knowledge" in SYSTEM_PROMPT.lower()
+        assert (
+            "hallucinate" in SYSTEM_PROMPT.lower() or "outside knowledge" in SYSTEM_PROMPT.lower()
+        )
 
     def test_system_prompt_contains_fallback_instruction(self) -> None:
         from core.generation import SYSTEM_PROMPT
 
-        assert "don't have enough context" in SYSTEM_PROMPT.lower() or "I don't have" in SYSTEM_PROMPT
+        assert (
+            "don't have enough context" in SYSTEM_PROMPT.lower() or "I don't have" in SYSTEM_PROMPT
+        )
 
 
 # ── Source extraction tests ───────────────────────────────────────────────────
@@ -129,12 +134,14 @@ class TestSourceExtraction:
         long_text = "X" * 500
         context = RetrievalContext(
             query="test",
-            results=[RetrievalResult(
-                chunk_text=long_text,
-                source="doc.txt",
-                similarity_score=0.9,
-                chunk_index=0,
-            )],
+            results=[
+                RetrievalResult(
+                    chunk_text=long_text,
+                    source="doc.txt",
+                    similarity_score=0.9,
+                    chunk_index=0,
+                )
+            ],
             query_mode=QueryMode.DENSE,
         )
         sources = extract_sources(context)
@@ -160,15 +167,18 @@ class TestBackends:
 
             mock_post.return_value = MagicMock(
                 status_code=200,
-                json=MagicMock(return_value={
-                    "message": {"content": "The answer is 42."},
-                    "eval_count": 20,
-                    "prompt_eval_count": 100,
-                }),
+                json=MagicMock(
+                    return_value={
+                        "message": {"content": "The answer is 42."},
+                        "eval_count": 20,
+                        "prompt_eval_count": 100,
+                    }
+                ),
             )
             mock_post.return_value.raise_for_status = MagicMock()
 
             from core.generation import OllamaBackend
+
             backend = OllamaBackend()
             text, tokens, model = backend.complete("You are helpful.", "What is 6 * 7?")
 
@@ -180,6 +190,7 @@ class TestBackends:
         """ClaudeBackend.complete should raise when the API call fails."""
         try:
             import anthropic
+
             from core.generation import ClaudeBackend
         except ImportError:
             pytest.skip("anthropic package not installed")
@@ -201,7 +212,9 @@ class TestBackends:
                 mock_anthropic_cls.return_value = mock_client
 
                 backend = ClaudeBackend()
-                with pytest.raises((RuntimeError, anthropic.AuthenticationError, anthropic.APIError)):
+                with pytest.raises(
+                    (RuntimeError, anthropic.AuthenticationError, anthropic.APIError)
+                ):
                     backend.complete("sys", "user")
 
     def test_complete_raw_passthrough(self) -> None:
@@ -211,15 +224,18 @@ class TestBackends:
             mock_get.return_value.raise_for_status = MagicMock()
             mock_post.return_value = MagicMock(
                 status_code=200,
-                json=MagicMock(return_value={
-                    "message": {"content": "Short answer."},
-                    "eval_count": 5,
-                    "prompt_eval_count": 50,
-                }),
+                json=MagicMock(
+                    return_value={
+                        "message": {"content": "Short answer."},
+                        "eval_count": 5,
+                        "prompt_eval_count": 50,
+                    }
+                ),
             )
             mock_post.return_value.raise_for_status = MagicMock()
 
             from core.generation import OllamaBackend
+
             backend = OllamaBackend()
             result = backend.complete_raw("Say hello.")
             assert result == "Short answer."

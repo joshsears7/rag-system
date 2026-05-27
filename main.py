@@ -26,22 +26,25 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
 import time
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated
 
 import typer
 from rich.console import Console
-from rich.layout import Layout
-from rich.live import Live
 from rich.panel import Panel
-from rich.progress import BarColumn, MofNCompleteColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
 from rich.prompt import Prompt
 from rich.table import Table
-from rich.text import Text
 
 from config import settings
 from models import EvalSample, QueryMode, QueryRequest
@@ -53,6 +56,19 @@ app = typer.Typer(
     rich_markup_mode="rich",
 )
 console = Console()
+
+
+try:
+    from trogon import Trogon
+
+    @app.command()
+    def tui():
+        """Open interactive TUI to browse and run all commands."""
+        import typer.main
+
+        Trogon(typer.main.get_group(app), app_name="rag").run()
+except ImportError:
+    pass
 logger = logging.getLogger(__name__)
 
 
@@ -113,10 +129,19 @@ def _print_answer(response, show_stats: bool = True) -> None:
 
         for i, src in enumerate(response.sources, start=1):
             page_str = str(src.page_number) if src.page_number else "—"
-            sim_color = "green" if src.similarity_score >= 0.7 else ("yellow" if src.similarity_score >= 0.5 else "red")
-            name = Path(src.source).name if ("/" in src.source or "\\" in src.source) else src.source
+            sim_color = (
+                "green"
+                if src.similarity_score >= 0.7
+                else ("yellow" if src.similarity_score >= 0.5 else "red")
+            )
+            name = (
+                Path(src.source).name if ("/" in src.source or "\\" in src.source) else src.source
+            )
             src_table.add_row(
-                str(i), name, str(src.chunk_index), page_str,
+                str(i),
+                name,
+                str(src.chunk_index),
+                page_str,
                 f"[{sim_color}]{src.similarity_score:.3f}[/{sim_color}]",
                 src.excerpt[:50] + "…" if len(src.excerpt) > 50 else src.excerpt,
             )
@@ -140,26 +165,38 @@ def ingest(
     path: Annotated[str, typer.Option("--path", "-p", help="File path, directory, or URL")],
     collection: Annotated[str, typer.Option("--collection", "-c")] = settings.default_collection,
     overwrite: Annotated[bool, typer.Option("--overwrite")] = False,
-    strategy: Annotated[str, typer.Option("--strategy", "-s", help="recursive|semantic|hierarchical")] = "recursive",
-    extract_graph: Annotated[bool, typer.Option("--graph", help="Extract entities into knowledge graph")] = False,
-    summarize: Annotated[bool, typer.Option("--summarize", help="Generate LLM summary at ingest time")] = False,
+    strategy: Annotated[
+        str, typer.Option("--strategy", "-s", help="recursive|semantic|hierarchical")
+    ] = "recursive",
+    extract_graph: Annotated[
+        bool, typer.Option("--graph", help="Extract entities into knowledge graph")
+    ] = False,
+    summarize: Annotated[
+        bool, typer.Option("--summarize", help="Generate LLM summary at ingest time")
+    ] = False,
 ) -> None:
     """[bold]Ingest[/bold] documents into a knowledge base (file, directory, or URL)."""
+    from core.graph_rag import extract_triples, get_knowledge_graph
     from core.ingestion import ingest_document
-    from core.document_processor import analyze_document
-    from core.graph_rag import get_knowledge_graph, extract_triples
 
     _print_header("ingestion")
     console.print(f"\n[bold]Source:[/bold] [cyan]{path}[/cyan] → [yellow]{collection!r}[/yellow]\n")
 
     p = Path(path)
-    is_url = path.startswith("http://") or path.startswith("https://")
+    is_url = path.startswith(("http://", "https://"))
 
     if is_url or (p.exists() and p.is_file()):
-        with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+        with Progress(
+            SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+        ) as prog:
             task = prog.add_task("Processing…", total=None)
             try:
-                result = ingest_document(source=path, collection_name=collection, overwrite=overwrite, chunking_strategy=strategy)
+                result = ingest_document(
+                    source=path,
+                    collection_name=collection,
+                    overwrite=overwrite,
+                    chunking_strategy=strategy,
+                )
             except (ValueError, RuntimeError, OSError) as e:
                 console.print(f"[red]Error:[/red] {e}")
                 raise typer.Exit(1) from e
@@ -172,6 +209,7 @@ def ingest(
             try:
                 from core.generation import get_backend
                 from core.ingestion import load_document
+
                 pages, _ = load_document(path)
                 graph = get_knowledge_graph()
                 backend = get_backend()
@@ -194,7 +232,14 @@ def ingest(
         console.print(f"Found [bold]{len(files)}[/bold] files.\n")
         total_added = total_skipped = errors = 0
 
-        with Progress(SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn(), TimeElapsedColumn(), console=console) as prog:
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("{task.description}"),
+            BarColumn(),
+            MofNCompleteColumn(),
+            TimeElapsedColumn(),
+            console=console,
+        ) as prog:
             task = prog.add_task("Ingesting…", total=len(files))
             for file_path in files:
                 prog.update(task, description=f"[dim]{file_path.name[:40]}[/dim]")
@@ -208,13 +253,16 @@ def ingest(
                 finally:
                     prog.advance(task)
 
-        console.print(Panel(
-            f"[green]✓[/green] Added: [bold]{total_added}[/bold]  [dim]|[/dim]  "
-            f"Skipped: [bold]{total_skipped}[/bold]  [dim]|[/dim]  "
-            f"Errors: [{'red' if errors else 'dim'}]{errors}[/{'red' if errors else 'dim'}]\n"
-            f"Collection: [yellow]{collection}[/yellow]",
-            title="[bold green]Batch Ingestion Complete[/bold green]", border_style="green",
-        ))
+        console.print(
+            Panel(
+                f"[green]✓[/green] Added: [bold]{total_added}[/bold]  [dim]|[/dim]  "
+                f"Skipped: [bold]{total_skipped}[/bold]  [dim]|[/dim]  "
+                f"Errors: [{'red' if errors else 'dim'}]{errors}[/{'red' if errors else 'dim'}]\n"
+                f"Collection: [yellow]{collection}[/yellow]",
+                title="[bold green]Batch Ingestion Complete[/bold green]",
+                border_style="green",
+            )
+        )
     else:
         console.print(f"[red]Path not found:[/red] '{path}'")
         raise typer.Exit(1)
@@ -231,8 +279,12 @@ def query(
     mode: Annotated[str, typer.Option("--mode", "-m", help="dense|sparse|hybrid")] = "hybrid",
     hyde: Annotated[bool, typer.Option("--hyde")] = False,
     multi_query: Annotated[bool, typer.Option("--multi-query")] = False,
-    use_graph: Annotated[bool, typer.Option("--graph", help="Augment with knowledge graph")] = False,
-    auto_route: Annotated[bool, typer.Option("--auto-route", help="Auto-select best collection")] = False,
+    use_graph: Annotated[
+        bool, typer.Option("--graph", help="Augment with knowledge graph")
+    ] = False,
+    auto_route: Annotated[
+        bool, typer.Option("--auto-route", help="Auto-select best collection")
+    ] = False,
 ) -> None:
     """[bold]Query[/bold] a knowledge base for a grounded, cited answer."""
     from core.generation import answer_question, get_backend
@@ -246,7 +298,7 @@ def query(
         mode_enum = QueryMode(mode)
     except ValueError:
         console.print(f"[red]Invalid mode '{mode}'. Use: dense | sparse | hybrid[/red]")
-        raise typer.Exit(1)
+        raise typer.Exit(1)  # noqa: B904
 
     if auto_route:
         backend = get_backend()
@@ -256,11 +308,17 @@ def query(
         console.print(f"[dim]Auto-routed to collection:[/dim] [yellow]{collection}[/yellow]\n")
 
     request = QueryRequest(
-        question=question, collection=collection, top_k=top_k,
-        mode=mode_enum, use_hyde=hyde, use_multi_query=multi_query,
+        question=question,
+        collection=collection,
+        top_k=top_k,
+        mode=mode_enum,
+        use_hyde=hyde,
+        use_multi_query=multi_query,
     )
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Retrieving + generating…", total=None)
         try:
             response = answer_question(request)
@@ -277,13 +335,18 @@ def query(
             graph = get_knowledge_graph()
             graph_ctx = retrieve_graph_context(question, graph)
             if graph_ctx.entities_found:
-                g_table = Table(title=f"Knowledge Graph: {len(graph_ctx.triples)} triples", header_style="bold yellow")
+                g_table = Table(
+                    title=f"Knowledge Graph: {len(graph_ctx.triples)} triples",
+                    header_style="bold yellow",
+                )
                 g_table.add_column("Subject", style="cyan")
                 g_table.add_column("Relation")
                 g_table.add_column("Object", style="green")
                 g_table.add_column("Source", style="dim")
                 for triple in graph_ctx.triples[:10]:
-                    g_table.add_row(triple.subject, triple.predicate, triple.obj, Path(triple.source).name)
+                    g_table.add_row(
+                        triple.subject, triple.predicate, triple.obj, Path(triple.source).name
+                    )
                 console.print(g_table)
         except Exception as e:
             console.print(f"[dim]Graph lookup failed: {e}[/dim]")
@@ -295,7 +358,9 @@ def query(
 @app.command()
 def chat(
     collection: Annotated[str, typer.Option("--collection", "-c")] = settings.default_collection,
-    session_id: Annotated[Optional[str], typer.Option("--session", help="Resume a session by ID")] = None,
+    session_id: Annotated[
+        str | None, typer.Option("--session", help="Resume a session by ID")
+    ] = None,
     top_k: Annotated[int, typer.Option("--top-k", "-k")] = settings.top_k,
 ) -> None:
     """
@@ -307,8 +372,8 @@ def chat(
     Type [bold cyan]/history[/bold cyan] to show the current conversation.
     Type [bold cyan]/collection <name>[/bold cyan] to switch collections.
     """
+    from core.conversation import ConversationTurn, get_or_create_session
     from core.generation import answer_question, get_backend
-    from core.conversation import get_or_create_session, ConversationTurn
 
     _print_header("interactive chat")
     sid = session_id or f"cli-{uuid.uuid4().hex[:8]}"
@@ -316,12 +381,14 @@ def chat(
     backend = get_backend()
     current_collection = collection
 
-    console.print(Panel(
-        f"Session: [bold]{sid}[/bold]\nCollection: [yellow]{current_collection}[/yellow]\n"
-        f"Commands: [cyan]/clear[/cyan]  [cyan]/history[/cyan]  [cyan]/collection <name>[/cyan]  [cyan]exit[/cyan]",
-        title="[bold cyan]Chat Session Started[/bold cyan]",
-        border_style="cyan",
-    ))
+    console.print(
+        Panel(
+            f"Session: [bold]{sid}[/bold]\nCollection: [yellow]{current_collection}[/yellow]\n"
+            f"Commands: [cyan]/clear[/cyan]  [cyan]/history[/cyan]  [cyan]/collection <name>[/cyan]  [cyan]exit[/cyan]",
+            title="[bold cyan]Chat Session Started[/bold cyan]",
+            border_style="cyan",
+        )
+    )
 
     turn = len(session.turns) + 1
 
@@ -348,12 +415,18 @@ def chat(
                 console.print("[dim]No history yet.[/dim]")
             for i, t in enumerate(session.turns, 1):
                 console.print(f"[dim]{i}.[/dim] [bold]Q:[/bold] {t.question}")
-                console.print(f"   [bold]A:[/bold] {t.answer[:200]}…" if len(t.answer) > 200 else f"   [bold]A:[/bold] {t.answer}")
+                console.print(
+                    f"   [bold]A:[/bold] {t.answer[:200]}…"
+                    if len(t.answer) > 200
+                    else f"   [bold]A:[/bold] {t.answer}"
+                )
             continue
         if question.startswith("/collection "):
             new_col = question.split(" ", 1)[1].strip()
             current_collection = new_col
-            console.print(f"[green]Switched to collection:[/green] [yellow]{current_collection}[/yellow]")
+            console.print(
+                f"[green]Switched to collection:[/green] [yellow]{current_collection}[/yellow]"
+            )
             continue
 
         # Resolve references
@@ -362,11 +435,15 @@ def chat(
             console.print(f"[dim]Resolved: {resolved}[/dim]")
 
         request = QueryRequest(
-            question=resolved, collection=current_collection,
-            top_k=top_k, mode=QueryMode.HYBRID,
+            question=resolved,
+            collection=current_collection,
+            top_k=top_k,
+            mode=QueryMode.HYBRID,
         )
 
-        with Progress(SpinnerColumn(), TextColumn("[dim]Thinking…[/dim]"), console=console, transient=True) as prog:
+        with Progress(
+            SpinnerColumn(), TextColumn("[dim]Thinking…[/dim]"), console=console, transient=True
+        ) as prog:
             prog.add_task("", total=None)
             try:
                 response = answer_question(request)
@@ -378,17 +455,23 @@ def chat(
         console.print(Panel(response.answer, border_style="green", padding=(0, 2)))
 
         if response.sources:
-            sources_str = "  ".join(f"[dim][{i}] {Path(s.source).name}[/dim]" for i, s in enumerate(response.sources, 1))
+            sources_str = "  ".join(
+                f"[dim][{i}] {Path(s.source).name}[/dim]" for i, s in enumerate(response.sources, 1)
+            )
             console.print(f"Sources: {sources_str}")
 
         console.print(f"[dim]{response.latency_ms:.0f}ms · {response.tokens_used} tokens[/dim]")
 
-        session.add_turn(ConversationTurn(
-            question=question, answer=response.answer,
-            sources=[s.source for s in response.sources],
-            collection=current_collection,
-            tokens_used=response.tokens_used, latency_ms=response.latency_ms,
-        ))
+        session.add_turn(
+            ConversationTurn(
+                question=question,
+                answer=response.answer,
+                sources=[s.source for s in response.sources],
+                collection=current_collection,
+                tokens_used=response.tokens_used,
+                latency_ms=response.latency_ms,
+            )
+        )
 
         if len(session.turns) > session.summarize_after:
             session.compress(backend.complete_raw)
@@ -402,8 +485,8 @@ def chat(
 @app.command(name="list-collections")
 def list_collections() -> None:
     """[bold]List[/bold] all knowledge base collections."""
-    from core.ingestion import list_collections as _list
     from core.graph_rag import get_knowledge_graph
+    from core.ingestion import list_collections as _list
 
     _print_header()
     cols = _list()
@@ -422,7 +505,9 @@ def list_collections() -> None:
         table.add_row(c["name"], str(c["document_count"]), c["embedding_model"])
 
     console.print(table)
-    console.print(f"\n[dim]Knowledge graph:[/dim] {graph_stats['nodes']} nodes, {graph_stats['edges']} edges\n")
+    console.print(
+        f"\n[dim]Knowledge graph:[/dim] {graph_stats['nodes']} nodes, {graph_stats['edges']} edges\n"
+    )
 
 
 # ── delete-collection ─────────────────────────────────────────────────────────
@@ -435,6 +520,7 @@ def delete_collection(
 ) -> None:
     """[bold]Delete[/bold] a knowledge base permanently."""
     from core.ingestion import delete_collection as _delete
+
     _print_header()
     if not yes:
         confirm = typer.confirm(f"Delete '{name}'? Irreversible.", default=False)
@@ -459,14 +545,18 @@ app.add_typer(graph_app)
 def graph_stats() -> None:
     """Show knowledge graph statistics."""
     from core.graph_rag import get_knowledge_graph
+
     _print_header("knowledge graph")
     stats = get_knowledge_graph().stats()
-    console.print(Panel(
-        f"Nodes (entities):  [bold cyan]{stats['nodes']}[/bold cyan]\n"
-        f"Edges (relations): [bold green]{stats['edges']}[/bold green]\n"
-        f"Components:        [bold]{stats['connected_components']}[/bold]",
-        title="Knowledge Graph", border_style="yellow",
-    ))
+    console.print(
+        Panel(
+            f"Nodes (entities):  [bold cyan]{stats['nodes']}[/bold cyan]\n"
+            f"Edges (relations): [bold green]{stats['edges']}[/bold green]\n"
+            f"Components:        [bold]{stats['connected_components']}[/bold]",
+            title="Knowledge Graph",
+            border_style="yellow",
+        )
+    )
 
 
 @graph_app.command(name="entity")
@@ -476,6 +566,7 @@ def graph_entity(
 ) -> None:
     """Look up an entity's relationships in the knowledge graph."""
     from core.graph_rag import get_knowledge_graph
+
     _print_header("knowledge graph")
     graph = get_knowledge_graph()
     info = graph.get_entity_summary(name)
@@ -508,12 +599,16 @@ def route(
 ) -> None:
     """Show which collection(s) a query would be routed to."""
     from core.router import get_router
+
     _print_header("query routing")
     router = get_router()
     router.auto_register()
     collections = router.route(question, top_n=top_n)
     console.print(f"\n[bold]Question:[/bold] {question}")
-    console.print(f"[bold]Recommended collections:[/bold] " + ", ".join(f"[yellow]{c}[/yellow]" for c in collections))
+    console.print(
+        "[bold]Recommended collections:[/bold] "
+        + ", ".join(f"[yellow]{c}[/yellow]" for c in collections)
+    )
 
 
 # ── benchmark ─────────────────────────────────────────────────────────────────
@@ -523,7 +618,9 @@ def route(
 def benchmark(
     collection: Annotated[str, typer.Option("--collection", "-c")] = settings.default_collection,
     n: Annotated[int, typer.Option("--n", help="Number of queries to run")] = 10,
-    question: Annotated[str, typer.Option("--question", "-q")] = "What is the main topic of this document?",
+    question: Annotated[
+        str, typer.Option("--question", "-q")
+    ] = "What is the main topic of this document?",
 ) -> None:
     """[bold]Benchmark[/bold] retrieval and generation latency."""
     from core.generation import answer_question
@@ -534,9 +631,18 @@ def benchmark(
     latencies = []
     cache_hits = 0
 
-    request = QueryRequest(question=question, collection=collection, top_k=settings.top_k, mode=QueryMode.HYBRID)
+    request = QueryRequest(
+        question=question, collection=collection, top_k=settings.top_k, mode=QueryMode.HYBRID
+    )
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), BarColumn(), MofNCompleteColumn(), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TimeElapsedColumn(),
+        console=console,
+    ) as prog:
         task = prog.add_task("Benchmarking…", total=n)
         for i in range(n):
             try:
@@ -546,11 +652,12 @@ def benchmark(
                 if response.cache_hit:
                     cache_hits += 1
             except Exception as e:
-                console.print(f"[red]Run {i+1} failed: {e}[/red]")
+                console.print(f"[red]Run {i + 1} failed: {e}[/red]")
             prog.advance(task)
 
     if latencies:
         import statistics
+
         table = Table(title="Benchmark Results", header_style="bold magenta")
         table.add_column("Metric", style="cyan")
         table.add_column("Value", justify="right")
@@ -559,8 +666,8 @@ def benchmark(
         table.add_row("Median latency", f"{statistics.median(latencies):.0f}ms")
         table.add_row("Min latency", f"{min(latencies):.0f}ms")
         table.add_row("Max latency", f"{max(latencies):.0f}ms")
-        table.add_row("P95 latency", f"{sorted(latencies)[int(len(latencies)*0.95)]:.0f}ms")
-        table.add_row("Cache hit rate", f"{cache_hits/n*100:.1f}%")
+        table.add_row("P95 latency", f"{sorted(latencies)[int(len(latencies) * 0.95)]:.0f}ms")
+        table.add_row("Cache hit rate", f"{cache_hits / n * 100:.1f}%")
         console.print(table)
 
 
@@ -570,10 +677,11 @@ def benchmark(
 @app.command()
 def eval(
     test_file: Annotated[str, typer.Option("--test-file", "-f")] = "tests/eval_samples.json",
-    collection: Annotated[Optional[str], typer.Option("--collection", "-c")] = None,
+    collection: Annotated[str | None, typer.Option("--collection", "-c")] = None,
 ) -> None:
     """[bold]Evaluate[/bold] RAG quality with RAGAS-style metrics."""
     from core.evaluation import print_eval_summary, run_evaluation
+
     _print_header("evaluation")
     try:
         with open(test_file, encoding="utf-8") as f:
@@ -581,7 +689,9 @@ def eval(
     except (OSError, json.JSONDecodeError) as e:
         console.print(f"[red]Cannot load test file: {e}[/red]")
         raise typer.Exit(1) from e
-    samples = [EvalSample(**({**item, "collection": collection} if collection else item)) for item in raw]
+    samples = [
+        EvalSample(**({**item, "collection": collection} if collection else item)) for item in raw
+    ]
     summary = run_evaluation(samples)
     print_eval_summary(summary)
 
@@ -597,9 +707,14 @@ def serve(
 ) -> None:
     """[bold]Start[/bold] the FastAPI server (http://localhost:{port}/docs)."""
     import uvicorn
+
     _print_header("API server")
-    console.print(f"\n[bold]Server:[/bold] [cyan]http://{host}:{port}[/cyan]  →  docs at [cyan]/docs[/cyan]\n")
-    uvicorn.run("api:app", host=host, port=port, reload=reload, log_level=settings.log_level.lower())
+    console.print(
+        f"\n[bold]Server:[/bold] [cyan]http://{host}:{port}[/cyan]  →  docs at [cyan]/docs[/cyan]\n"
+    )
+    uvicorn.run(
+        "api:app", host=host, port=port, reload=reload, log_level=settings.log_level.lower()
+    )
 
 
 # ── adaptive ──────────────────────────────────────────────────────────────────
@@ -610,7 +725,9 @@ def adaptive(
     question: Annotated[str, typer.Option("--question", "-q")],
     collection: Annotated[str, typer.Option("--collection", "-c")] = settings.default_collection,
     top_k: Annotated[int, typer.Option("--top-k", "-k")] = settings.top_k,
-    no_self_rag: Annotated[bool, typer.Option("--no-self-rag", help="Disable Self-RAG reflection")] = False,
+    no_self_rag: Annotated[
+        bool, typer.Option("--no-self-rag", help="Disable Self-RAG reflection")
+    ] = False,
     max_hops: Annotated[int, typer.Option("--max-hops")] = 3,
 ) -> None:
     """
@@ -622,7 +739,7 @@ def adaptive(
     from core.adaptive_rag import adaptive_answer
     from core.generation import get_backend
     from core.retrieval import retrieve
-    from models import QueryRequest, QueryMode
+    from models import QueryMode, QueryRequest
 
     _print_header("adaptive RAG")
     console.print(f"\n[bold]Question:[/bold] {question}\n")
@@ -637,7 +754,9 @@ def adaptive(
     def _generate_fn(system: str, user: str) -> str:
         return backend.complete_raw(f"{system}\n\n{user}")
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Adaptive retrieval…", total=None)
         result = adaptive_answer(
             question=question,
@@ -656,12 +775,14 @@ def adaptive(
     s = result.strategy_used.value
     color = strategy_colors.get(s, "white")
 
-    console.print(Panel(
-        result.answer,
-        title=f"[bold cyan]Answer[/bold cyan]  [dim]·[/dim]  Strategy: [{color}]{s.upper()}[/{color}]  [dim]·[/dim]  {result.hops} hop(s)  [dim]·[/dim]  {result.latency_ms:.0f}ms",
-        border_style="cyan",
-        padding=(1, 2),
-    ))
+    console.print(
+        Panel(
+            result.answer,
+            title=f"[bold cyan]Answer[/bold cyan]  [dim]·[/dim]  Strategy: [{color}]{s.upper()}[/{color}]  [dim]·[/dim]  {result.hops} hop(s)  [dim]·[/dim]  {result.latency_ms:.0f}ms",
+            border_style="cyan",
+            padding=(1, 2),
+        )
+    )
 
     if result.queries_used and len(result.queries_used) > 1:
         console.print("[dim]Sub-queries:[/dim]")
@@ -690,16 +811,20 @@ def raptor_ingest(
     then recursively clusters the summaries. Creates a multi-level retrieval tree
     so queries can match at any abstraction level (detail → section → chapter).
     """
-    from core.raptor import build_raptor_tree, ingest_raptor_tree
-    from core.ingestion import ingest_document
     from core.generation import get_backend
+    from core.ingestion import ingest_document
+    from core.raptor import build_raptor_tree, ingest_raptor_tree
 
     _print_header("RAPTOR ingestion")
-    console.print(f"\n[bold]Source:[/bold] [cyan]{path}[/cyan] → [yellow]{collection!r}[/yellow] (max {max_levels} levels)\n")
+    console.print(
+        f"\n[bold]Source:[/bold] [cyan]{path}[/cyan] → [yellow]{collection!r}[/yellow] (max {max_levels} levels)\n"
+    )
 
     backend = get_backend()
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Standard ingestion…", total=None)
         try:
             base_result = ingest_document(path, collection)
@@ -720,14 +845,16 @@ def raptor_ingest(
         stored = ingest_raptor_tree(tree, tree_collection)
         prog.update(task, completed=True)
 
-    console.print(Panel(
-        f"[green]✓[/green] Base chunks:       [bold]{base_result.chunks_added}[/bold]\n"
-        f"[cyan]✓[/cyan] RAPTOR levels:      [bold]{len(tree.levels)}[/bold]\n"
-        f"[cyan]✓[/cyan] Summary chunks:     [bold]{stored}[/bold] → [yellow]{tree_collection}[/yellow]\n"
-        f"[dim]∑[/dim] Total nodes:        [bold]{sum(len(nodes) for nodes in tree.levels.values())}[/bold]",
-        title="[bold green]RAPTOR Ingestion Complete[/bold green]",
-        border_style="green",
-    ))
+    console.print(
+        Panel(
+            f"[green]✓[/green] Base chunks:       [bold]{base_result.chunks_added}[/bold]\n"
+            f"[cyan]✓[/cyan] RAPTOR levels:      [bold]{len(tree.levels)}[/bold]\n"
+            f"[cyan]✓[/cyan] Summary chunks:     [bold]{stored}[/bold] → [yellow]{tree_collection}[/yellow]\n"
+            f"[dim]∑[/dim] Total nodes:        [bold]{sum(len(nodes) for nodes in tree.levels.values())}[/bold]",
+            title="[bold green]RAPTOR Ingestion Complete[/bold green]",
+            border_style="green",
+        )
+    )
     console.print(
         f"[dim]Query both collections with:[/dim] "
         f"[cyan]--collection {collection}[/cyan] and [cyan]--collection {tree_collection}[/cyan]"
@@ -743,7 +870,9 @@ def multimodal_ingest(
     collection: Annotated[str, typer.Option("--collection", "-c")] = settings.default_collection,
     no_tables: Annotated[bool, typer.Option("--no-tables")] = False,
     no_figures: Annotated[bool, typer.Option("--no-figures")] = False,
-    no_describe: Annotated[bool, typer.Option("--no-describe", help="Skip vision LLM description of figures")] = False,
+    no_describe: Annotated[
+        bool, typer.Option("--no-describe", help="Skip vision LLM description of figures")
+    ] = False,
 ) -> None:
     """
     [bold]Multi-modal ingestion[/bold] — extract tables + figures from PDFs.
@@ -758,13 +887,15 @@ def multimodal_ingest(
     _print_header("multi-modal ingestion")
 
     p = Path(path)
-    if not p.exists() or not p.suffix.lower() == ".pdf":
+    if not p.exists() or p.suffix.lower() != ".pdf":
         console.print(f"[red]Path must be an existing PDF file: {path}[/red]")
         raise typer.Exit(1)
 
     console.print(f"\n[bold]PDF:[/bold] [cyan]{path}[/cyan] → [yellow]{collection!r}[/yellow]\n")
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Extracting tables + figures…", total=None)
         summary = ingest_pdf_multimodal(
             pdf_path=path,
@@ -775,14 +906,16 @@ def multimodal_ingest(
         )
         prog.update(task, completed=True)
 
-    console.print(Panel(
-        f"[green]✓[/green] Tables found:       [bold]{summary['tables_found']}[/bold]\n"
-        f"[cyan]✓[/cyan] Figures found:      [bold]{summary['figures_found']}[/bold]\n"
-        f"[cyan]✓[/cyan] Elements stored:    [bold]{summary['elements_stored']}[/bold]\n"
-        f"Collection:          [yellow]{collection}[/yellow]",
-        title="[bold green]Multi-Modal Ingestion Complete[/bold green]",
-        border_style="green",
-    ))
+    console.print(
+        Panel(
+            f"[green]✓[/green] Tables found:       [bold]{summary['tables_found']}[/bold]\n"
+            f"[cyan]✓[/cyan] Figures found:      [bold]{summary['figures_found']}[/bold]\n"
+            f"[cyan]✓[/cyan] Elements stored:    [bold]{summary['elements_stored']}[/bold]\n"
+            f"Collection:          [yellow]{collection}[/yellow]",
+            title="[bold green]Multi-Modal Ingestion Complete[/bold green]",
+            border_style="green",
+        )
+    )
 
 
 # ── feedback ──────────────────────────────────────────────────────────────────
@@ -794,24 +927,27 @@ app.add_typer(feedback_app)
 
 @feedback_app.command(name="stats")
 def feedback_stats(
-    collection: Annotated[Optional[str], typer.Option("--collection", "-c")] = None,
+    collection: Annotated[str | None, typer.Option("--collection", "-c")] = None,
 ) -> None:
     """Show feedback analytics: satisfaction rate, top failing queries, best/worst sources."""
     from core.feedback import get_feedback_store
+
     _print_header("feedback analytics")
     store = get_feedback_store()
     summary = store.get_summary(collection)
 
-    console.print(Panel(
-        f"Total feedback:     [bold]{summary.total_feedback}[/bold]\n"
-        f"Thumbs up:          [green]{summary.thumbs_up}[/green]\n"
-        f"Thumbs down:        [red]{summary.thumbs_down}[/red]\n"
-        f"Satisfaction rate:  [bold]{'[green]' if summary.satisfaction_rate >= 0.7 else '[yellow]'}"
-        f"{summary.satisfaction_rate:.1%}[/bold]\n"
-        f"Corrections:        [bold]{summary.corrections_count}[/bold]",
-        title="[bold cyan]Feedback Summary[/bold cyan]",
-        border_style="cyan",
-    ))
+    console.print(
+        Panel(
+            f"Total feedback:     [bold]{summary.total_feedback}[/bold]\n"
+            f"Thumbs up:          [green]{summary.thumbs_up}[/green]\n"
+            f"Thumbs down:        [red]{summary.thumbs_down}[/red]\n"
+            f"Satisfaction rate:  [bold]{'[green]' if summary.satisfaction_rate >= 0.7 else '[yellow]'}"
+            f"{summary.satisfaction_rate:.1%}[/bold]\n"
+            f"Corrections:        [bold]{summary.corrections_count}[/bold]",
+            title="[bold cyan]Feedback Summary[/bold cyan]",
+            border_style="cyan",
+        )
+    )
 
     if summary.top_failing_queries:
         tbl = Table(title="Top Failing Queries", header_style="bold red")
@@ -836,10 +972,11 @@ def feedback_record(
     answer: Annotated[str, typer.Option("--answer", "-a")],
     collection: Annotated[str, typer.Option("--collection", "-c")] = settings.default_collection,
     thumbs: Annotated[str, typer.Option("--thumbs", help="up|down")] = "up",
-    correction: Annotated[Optional[str], typer.Option("--correction")] = None,
+    correction: Annotated[str | None, typer.Option("--correction")] = None,
 ) -> None:
     """Record user feedback on a RAG response."""
-    from core.feedback import get_feedback_store, FeedbackEntry, FeedbackType
+    from core.feedback import FeedbackEntry, FeedbackType, get_feedback_store
+
     store = get_feedback_store()
 
     ft = FeedbackType.THUMBS_UP if thumbs.lower() == "up" else FeedbackType.THUMBS_DOWN
@@ -847,8 +984,11 @@ def feedback_record(
         ft = FeedbackType.CORRECTION
 
     entry = FeedbackEntry(
-        question=question, answer=answer, collection=collection,
-        feedback_type=ft, correction=correction,
+        question=question,
+        answer=answer,
+        collection=collection,
+        feedback_type=ft,
+        correction=correction,
     )
     fid = store.record(entry)
     console.print(f"[green]✓[/green] Recorded feedback [dim]{fid}[/dim]")
@@ -857,10 +997,11 @@ def feedback_record(
 @feedback_app.command(name="export")
 def feedback_export(
     output: Annotated[str, typer.Option("--output", "-o")] = "feedback_export.jsonl",
-    collection: Annotated[Optional[str], typer.Option("--collection", "-c")] = None,
+    collection: Annotated[str | None, typer.Option("--collection", "-c")] = None,
 ) -> None:
     """Export all feedback to JSONL for offline analysis or fine-tuning."""
     from core.feedback import get_feedback_store
+
     store = get_feedback_store()
     n = store.export_jsonl(Path(output), collection)
     console.print(f"[green]✓[/green] Exported [bold]{n}[/bold] entries → [cyan]{output}[/cyan]")
@@ -873,8 +1014,12 @@ def feedback_export(
 def finetune(
     collection: Annotated[str, typer.Option("--collection", "-c")] = settings.default_collection,
     epochs: Annotated[int, typer.Option("--epochs", "-e")] = 3,
-    no_synthetic: Annotated[bool, typer.Option("--no-synthetic", help="Skip LLM-generated training pairs")] = False,
-    no_feedback: Annotated[bool, typer.Option("--no-feedback", help="Skip feedback-derived pairs")] = False,
+    no_synthetic: Annotated[
+        bool, typer.Option("--no-synthetic", help="Skip LLM-generated training pairs")
+    ] = False,
+    no_feedback: Annotated[
+        bool, typer.Option("--no-feedback", help="Skip feedback-derived pairs")
+    ] = False,
 ) -> None:
     """
     [bold]Fine-tune[/bold] the embedding model on domain-specific data.
@@ -892,11 +1037,15 @@ def finetune(
     from core.ingestion import embed_texts
 
     _print_header("embedding fine-tuning")
-    console.print(f"\nCollection: [yellow]{collection}[/yellow]  |  Epochs: [bold]{epochs}[/bold]\n")
+    console.print(
+        f"\nCollection: [yellow]{collection}[/yellow]  |  Epochs: [bold]{epochs}[/bold]\n"
+    )
 
     backend = get_backend()
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Collecting training pairs…", total=None)
         try:
             results = run_finetuning_pipeline(
@@ -919,16 +1068,18 @@ def finetune(
     improved = results.get("improvement_pct", 0)
     imp_color = "green" if improved > 0 else "red"
 
-    console.print(Panel(
-        f"[green]✓[/green] Model saved:       [bold cyan]{results.get('model_path', '?')}[/bold cyan]\n"
-        f"Training pairs:     [bold]{results.get('training_pairs', 0)}[/bold]\n"
-        f"Test pairs:         [bold]{results.get('test_pairs', 0)}[/bold]\n"
-        f"Baseline MRR:       [bold]{results.get('baseline_mrr', 0):.4f}[/bold]\n"
-        f"Fine-tuned MRR:     [bold]{results.get('finetuned_mrr', 0):.4f}[/bold]\n"
-        f"Improvement:        [{imp_color}][bold]{improved:+.2f}%[/bold][/{imp_color}]",
-        title="[bold green]Fine-Tuning Complete[/bold green]",
-        border_style="green",
-    ))
+    console.print(
+        Panel(
+            f"[green]✓[/green] Model saved:       [bold cyan]{results.get('model_path', '?')}[/bold cyan]\n"
+            f"Training pairs:     [bold]{results.get('training_pairs', 0)}[/bold]\n"
+            f"Test pairs:         [bold]{results.get('test_pairs', 0)}[/bold]\n"
+            f"Baseline MRR:       [bold]{results.get('baseline_mrr', 0):.4f}[/bold]\n"
+            f"Fine-tuned MRR:     [bold]{results.get('finetuned_mrr', 0):.4f}[/bold]\n"
+            f"Improvement:        [{imp_color}][bold]{improved:+.2f}%[/bold][/{imp_color}]",
+            title="[bold green]Fine-Tuning Complete[/bold green]",
+            border_style="green",
+        )
+    )
     console.print(
         f"\n[dim]To use the fine-tuned model, set in .env:[/dim]\n"
         f"[cyan]EMBEDDING_MODEL={results.get('model_path', '')}[/cyan]\n"
@@ -960,9 +1111,12 @@ def agent(
 
     def _retrieve_fn(req):
         from core.generation import get_backend
+
         return retrieve(req, generate_fn=get_backend().complete_raw)
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Agent thinking…", total=None)
         result = run_agent(
             question=question,
@@ -972,12 +1126,14 @@ def agent(
         )
         prog.update(task, completed=True)
 
-    console.print(Panel(
-        result.answer,
-        title=f"[bold cyan]Agent Answer[/bold cyan]  [dim]·[/dim]  {result.iterations} iteration(s)  [dim]·[/dim]  {result.total_tokens} tokens  [dim]·[/dim]  {result.latency_ms:.0f}ms",
-        border_style="cyan",
-        padding=(1, 2),
-    ))
+    console.print(
+        Panel(
+            result.answer,
+            title=f"[bold cyan]Agent Answer[/bold cyan]  [dim]·[/dim]  {result.iterations} iteration(s)  [dim]·[/dim]  {result.total_tokens} tokens  [dim]·[/dim]  {result.latency_ms:.0f}ms",
+            border_style="cyan",
+            padding=(1, 2),
+        )
+    )
 
     if show_tools and result.tool_calls:
         tbl = Table(title="Tool Calls", header_style="bold magenta", show_lines=True)
@@ -1003,7 +1159,7 @@ app.add_typer(sql_app)
 @sql_app.command(name="query")
 def sql_query(
     question: Annotated[str, typer.Option("--question", "-q")],
-    database: Annotated[Optional[str], typer.Option("--database", "-d", help="DB URL or path")] = None,
+    database: Annotated[str | None, typer.Option("--database", "-d", help="DB URL or path")] = None,
 ) -> None:
     """Query a SQL database using natural language → SQL generation."""
     from core.sql_retrieval import query_natural_language
@@ -1011,7 +1167,9 @@ def sql_query(
     _print_header("text-to-SQL")
     console.print(f"\n[bold]Question:[/bold] {question}\n")
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Generating + executing SQL…", total=None)
         result = query_natural_language(question, database)
         prog.update(task, completed=True)
@@ -1023,6 +1181,7 @@ def sql_query(
 def sql_setup_sample() -> None:
     """Create a sample SQLite database with products/customers/orders for demos."""
     from core.sql_retrieval import create_sample_db
+
     path = create_sample_db()
     console.print(f"[green]✓[/green] Sample database created: [cyan]{path}[/cyan]")
     console.print(f"[dim]Add to .env:[/dim] [cyan]SQL_DATABASE_URL=sqlite:///{path}[/cyan]")
@@ -1030,10 +1189,11 @@ def sql_setup_sample() -> None:
 
 @sql_app.command(name="schema")
 def sql_schema(
-    database: Annotated[Optional[str], typer.Option("--database", "-d")] = None,
+    database: Annotated[str | None, typer.Option("--database", "-d")] = None,
 ) -> None:
     """Show the schema of the configured SQL database."""
     from core.sql_retrieval import get_schema
+
     schema = get_schema(database)
     console.print(Panel(schema, title="[bold]Database Schema[/bold]", border_style="yellow"))
 
@@ -1051,6 +1211,7 @@ def security_audit(
 ) -> None:
     """Show security audit summary: PII, injection attempts, sensitive queries."""
     from core.security import get_audit_summary
+
     _print_header("security audit")
     summary = get_audit_summary(days)
 
@@ -1059,18 +1220,20 @@ def security_audit(
     inj_color = "red" if inj > 0 else "green"
     pii_color = "red" if pii > 0 else "green"
 
-    console.print(Panel(
-        f"Period:              [bold]{days}[/bold] days\n"
-        f"Total queries:       [bold]{summary.get('total_queries', 0)}[/bold]\n"
-        f"PII in queries:      [{pii_color}][bold]{pii}[/bold][/{pii_color}]\n"
-        f"Injection attempts:  [{inj_color}][bold]{inj}[/bold][/{inj_color}]\n"
-        f"Sensitive queries:   [bold]{summary.get('sensitive_queries', 0)}[/bold]\n"
-        f"Answers with PII:    [bold]{summary.get('answers_with_pii', 0)}[/bold]\n"
-        f"PII rate:            [bold]{summary.get('pii_rate', 0):.1%}[/bold]\n"
-        f"Injection rate:      [bold]{summary.get('injection_rate', 0):.1%}[/bold]",
-        title="[bold red]Security Audit[/bold red]",
-        border_style="red",
-    ))
+    console.print(
+        Panel(
+            f"Period:              [bold]{days}[/bold] days\n"
+            f"Total queries:       [bold]{summary.get('total_queries', 0)}[/bold]\n"
+            f"PII in queries:      [{pii_color}][bold]{pii}[/bold][/{pii_color}]\n"
+            f"Injection attempts:  [{inj_color}][bold]{inj}[/bold][/{inj_color}]\n"
+            f"Sensitive queries:   [bold]{summary.get('sensitive_queries', 0)}[/bold]\n"
+            f"Answers with PII:    [bold]{summary.get('answers_with_pii', 0)}[/bold]\n"
+            f"PII rate:            [bold]{summary.get('pii_rate', 0):.1%}[/bold]\n"
+            f"Injection rate:      [bold]{summary.get('injection_rate', 0):.1%}[/bold]",
+            title="[bold red]Security Audit[/bold red]",
+            border_style="red",
+        )
+    )
 
 
 @security_app.command(name="scan")
@@ -1079,7 +1242,8 @@ def security_scan(
     redact: Annotated[bool, typer.Option("--redact")] = False,
 ) -> None:
     """Scan text for PII and prompt injection patterns."""
-    from core.security import detect_pii, detect_injection, redact_pii
+    from core.security import detect_injection, detect_pii, redact_pii
+
     _print_header("security scan")
 
     pii = redact_pii(text) if redact else detect_pii(text)
@@ -1088,17 +1252,22 @@ def security_scan(
     pii_color = "red" if pii.has_pii else "green"
     inj_color = "red" if inj.is_injection else "green"
 
-    console.print(Panel(
-        f"PII detected:   [{pii_color}][bold]{'YES' if pii.has_pii else 'NO'}[/bold][/{pii_color}]"
-        + (f"  ({', '.join(pii.pii_types)})" if pii.pii_types else "") + "\n"
-        f"Injection risk: [{inj_color}][bold]{'YES' if inj.is_injection else 'NO'}[/bold][/{inj_color}]"
-        + (f"  (score={inj.risk_score:.1f})" if inj.is_injection else ""),
-        title="[bold]Scan Results[/bold]",
-        border_style=pii_color if pii.has_pii or inj.is_injection else "green",
-    ))
+    console.print(
+        Panel(
+            f"PII detected:   [{pii_color}][bold]{'YES' if pii.has_pii else 'NO'}[/bold][/{pii_color}]"
+            + (f"  ({', '.join(pii.pii_types)})" if pii.pii_types else "")
+            + "\n"
+            f"Injection risk: [{inj_color}][bold]{'YES' if inj.is_injection else 'NO'}[/bold][/{inj_color}]"
+            + (f"  (score={inj.risk_score:.1f})" if inj.is_injection else ""),
+            title="[bold]Scan Results[/bold]",
+            border_style=pii_color if pii.has_pii or inj.is_injection else "green",
+        )
+    )
 
     if redact and pii.has_pii:
-        console.print(Panel(pii.redacted_text, title="[yellow]Redacted Text[/yellow]", border_style="yellow"))
+        console.print(
+            Panel(pii.redacted_text, title="[yellow]Redacted Text[/yellow]", border_style="yellow")
+        )
 
 
 # ── graph community commands ──────────────────────────────────────────────────
@@ -1106,16 +1275,21 @@ def security_scan(
 
 @graph_app.command(name="communities")
 def graph_communities(
-    summarize: Annotated[bool, typer.Option("--summarize", help="Generate LLM summaries for each community")] = False,
+    summarize: Annotated[
+        bool, typer.Option("--summarize", help="Generate LLM summaries for each community")
+    ] = False,
 ) -> None:
     """Detect entity communities in the knowledge graph (Microsoft GraphRAG style)."""
     from core.graph_rag import get_knowledge_graph
+
     _print_header("graph communities")
     graph = get_knowledge_graph()
     communities = graph.detect_communities()
 
     if not communities:
-        console.print("[yellow]No communities detected. Ingest documents with --graph first.[/yellow]")
+        console.print(
+            "[yellow]No communities detected. Ingest documents with --graph first.[/yellow]"
+        )
         return
 
     tbl = Table(title=f"{len(communities)} Communities", header_style="bold yellow")
@@ -1129,10 +1303,13 @@ def graph_communities(
     if summarize:
         console.print("\n[dim]Generating community summaries…[/dim]")
         from core.generation import get_backend
+
         backend = get_backend()
         summaries = graph.build_community_summaries(backend.complete_raw)
         for cid, summary in list(summaries.items())[:5]:
-            console.print(Panel(summary, title=f"[yellow]Community {cid}[/yellow]", border_style="dim yellow"))
+            console.print(
+                Panel(summary, title=f"[yellow]Community {cid}[/yellow]", border_style="dim yellow")
+            )
 
 
 @graph_app.command(name="global-query")
@@ -1140,21 +1317,31 @@ def graph_global_query(
     question: Annotated[str, typer.Option("--question", "-q")],
 ) -> None:
     """Answer a high-level question using GraphRAG community summaries."""
-    from core.graph_rag import get_knowledge_graph
     from core.generation import get_backend
+    from core.graph_rag import get_knowledge_graph
+
     _print_header("global graph query")
 
     graph = get_knowledge_graph()
     backend = get_backend()
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Building community summaries…", total=None)
         summaries = graph.build_community_summaries(backend.complete_raw)
         prog.update(task, description="Querying communities…")
         answer = graph.global_query(question, summaries, backend.complete_raw)
         prog.update(task, completed=True)
 
-    console.print(Panel(answer, title="[bold cyan]Global Graph Answer[/bold cyan]", border_style="cyan", padding=(1, 2)))
+    console.print(
+        Panel(
+            answer,
+            title="[bold cyan]Global Graph Answer[/bold cyan]",
+            border_style="cyan",
+            padding=(1, 2),
+        )
+    )
 
 
 # ── query-structured ──────────────────────────────────────────────────────────
@@ -1164,7 +1351,9 @@ def graph_global_query(
 def query_structured(
     question: Annotated[str, typer.Option("--question", "-q")],
     collection: Annotated[str, typer.Option("--collection", "-c")] = settings.default_collection,
-    schema: Annotated[str, typer.Option("--schema", "-s", help="JSON schema string or path to .json file")] = "{}",
+    schema: Annotated[
+        str, typer.Option("--schema", "-s", help="JSON schema string or path to .json file")
+    ] = "{}",
 ) -> None:
     """
     [bold]Structured query[/bold] — extract typed JSON from retrieved context.
@@ -1172,6 +1361,7 @@ def query_structured(
     Example schema: '{"revenue": "number", "period": "string", "currency": "string"}'
     """
     import json
+
     from core.generation import answer_structured
 
     _print_header("structured extraction")
@@ -1187,18 +1377,24 @@ def query_structured(
     except (json.JSONDecodeError, OSError):
         schema_dict = {}
 
-    request = QueryRequest(question=question, collection=collection, top_k=settings.top_k, mode=QueryMode.HYBRID)
+    request = QueryRequest(
+        question=question, collection=collection, top_k=settings.top_k, mode=QueryMode.HYBRID
+    )
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Extracting structured data…", total=None)
         result = answer_structured(request, schema_dict)
         prog.update(task, completed=True)
 
-    console.print(Panel(
-        json.dumps(result, indent=2),
-        title="[bold green]Structured Result[/bold green]",
-        border_style="green",
-    ))
+    console.print(
+        Panel(
+            json.dumps(result, indent=2),
+            title="[bold green]Structured Result[/bold green]",
+            border_style="green",
+        )
+    )
 
 
 # ── cot (Chain-of-Thought RAG) ────────────────────────────────────────────────
@@ -1220,15 +1416,17 @@ def cot(
     Best for complex multi-hop questions.
     """
     from core.cot_rag import run_cot_rag
-    from core.retrieval import retrieve
     from core.generation import get_backend
+    from core.retrieval import retrieve
 
     _print_header("CoT-RAG")
     console.print(f"\n[bold]Question:[/bold] {question}\n")
 
     backend = get_backend()
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Decomposing into reasoning steps…", total=None)
         try:
             result = run_cot_rag(
@@ -1248,7 +1446,11 @@ def cot(
         console.print(f"[yellow]Warning:[/yellow] {w}")
 
     if show_trace and result.reasoning_steps:
-        step_table = Table(title=f"Reasoning Trace ({result.num_steps} steps)", header_style="bold yellow", show_lines=True)
+        step_table = Table(
+            title=f"Reasoning Trace ({result.num_steps} steps)",
+            header_style="bold yellow",
+            show_lines=True,
+        )
         step_table.add_column("#", width=4, style="dim")
         step_table.add_column("Thought", style="cyan", max_width=35)
         step_table.add_column("Chunks", justify="right", width=7)
@@ -1265,12 +1467,14 @@ def cot(
             )
         console.print(step_table)
 
-    console.print(Panel(
-        result.answer,
-        title=f"[bold cyan]CoT Answer[/bold cyan]  [dim]·[/dim]  {result.num_steps} steps  [dim]·[/dim]  {result.total_chunks} chunks  [dim]·[/dim]  {result.latency_ms:.0f}ms",
-        border_style="cyan",
-        padding=(1, 2),
-    ))
+    console.print(
+        Panel(
+            result.answer,
+            title=f"[bold cyan]CoT Answer[/bold cyan]  [dim]·[/dim]  {result.num_steps} steps  [dim]·[/dim]  {result.total_chunks} chunks  [dim]·[/dim]  {result.latency_ms:.0f}ms",
+            border_style="cyan",
+            padding=(1, 2),
+        )
+    )
 
     if result.all_sources:
         console.print(f"[dim]Sources:[/dim] {', '.join(result.all_sources)}\n")
@@ -1295,9 +1499,9 @@ def ttrag(
     is found, instead of one-shot retrieval. More compute at inference time
     = better answers on hard questions.
     """
-    from core.ttrag import run_ttrag
+    from core.generation import SYSTEM_PROMPT, build_user_prompt, get_backend
     from core.retrieval import retrieve
-    from core.generation import get_backend, build_user_prompt, SYSTEM_PROMPT
+    from core.ttrag import run_ttrag
 
     _print_header("TTRAG — Test-Time Compute Scaling")
     console.print(f"\n[bold]Question:[/bold] {question}\n")
@@ -1309,7 +1513,9 @@ def ttrag(
         answer, tokens, _ = backend.complete(SYSTEM_PROMPT, prompt)
         return answer, tokens
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Iterative retrieval in progress…", total=None)
         try:
             result = run_ttrag(
@@ -1341,7 +1547,11 @@ def ttrag(
 
         for it in result.iterations:
             suf_pct = f"{it.sufficiency.overall_score:.0%}"
-            suf_color = "green" if it.sufficiency.is_sufficient else ("yellow" if it.sufficiency.overall_score >= 0.35 else "red")
+            suf_color = (
+                "green"
+                if it.sufficiency.is_sufficient
+                else ("yellow" if it.sufficiency.overall_score >= 0.35 else "red")
+            )
             iter_table.add_row(
                 str(it.iteration),
                 it.query_used[:40],
@@ -1351,19 +1561,23 @@ def ttrag(
             )
         console.print(iter_table)
 
-    converged_str = "[green]converged[/green]" if result.converged else "[yellow]max iterations[/yellow]"
-    console.print(Panel(
-        result.answer,
-        title=(
-            f"[bold magenta]TTRAG Answer[/bold magenta]  [dim]·[/dim]  "
-            f"{result.num_iterations} iter  [dim]·[/dim]  "
-            f"{result.unique_chunks_used} unique chunks  [dim]·[/dim]  "
-            f"{result.final_sufficiency:.0%} sufficiency  [dim]·[/dim]  "
-            f"{converged_str}  [dim]·[/dim]  {result.latency_ms:.0f}ms"
-        ),
-        border_style="magenta",
-        padding=(1, 2),
-    ))
+    converged_str = (
+        "[green]converged[/green]" if result.converged else "[yellow]max iterations[/yellow]"
+    )
+    console.print(
+        Panel(
+            result.answer,
+            title=(
+                f"[bold magenta]TTRAG Answer[/bold magenta]  [dim]·[/dim]  "
+                f"{result.num_iterations} iter  [dim]·[/dim]  "
+                f"{result.unique_chunks_used} unique chunks  [dim]·[/dim]  "
+                f"{result.final_sufficiency:.0%} sufficiency  [dim]·[/dim]  "
+                f"{converged_str}  [dim]·[/dim]  {result.latency_ms:.0f}ms"
+            ),
+            border_style="magenta",
+            padding=(1, 2),
+        )
+    )
 
 
 # ── speculative-rag ───────────────────────────────────────────────────────────
@@ -1384,16 +1598,18 @@ def speculative_rag(
     and selects the best. ~51% latency reduction vs. full-context generation
     with accuracy gains from multi-draft selection.
     """
-    from core.speculative_rag import run_speculative_rag
-    from core.retrieval import retrieve
     from core.generation import get_backend
+    from core.retrieval import retrieve
+    from core.speculative_rag import run_speculative_rag
 
     _print_header("Speculative RAG")
     console.print(f"\n[bold]Question:[/bold] {question}\n")
 
     backend = get_backend()
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task(f"Generating {num_drafts} speculative drafts…", total=None)
         try:
             result = run_speculative_rag(
@@ -1424,7 +1640,11 @@ def speculative_rag(
 
         for d in result.all_drafts:
             selected = d.draft_id == result.selected_draft_id
-            conf_color = "green" if d.confidence_score >= 0.7 else ("yellow" if d.confidence_score >= 0.4 else "red")
+            conf_color = (
+                "green"
+                if d.confidence_score >= 0.7
+                else ("yellow" if d.confidence_score >= 0.4 else "red")
+            )
             draft_table.add_row(
                 f"[bold green]{d.draft_id}*[/bold green]" if selected else str(d.draft_id),
                 str(len(d.chunks)),
@@ -1434,18 +1654,20 @@ def speculative_rag(
             )
         console.print(draft_table)
 
-    console.print(Panel(
-        result.answer,
-        title=(
-            f"[bold blue]Speculative RAG Answer[/bold blue]  [dim]·[/dim]  "
-            f"draft {result.selected_draft_id}/{result.num_drafts}  [dim]·[/dim]  "
-            f"confidence {result.selected_draft.confidence_score:.0%}  [dim]·[/dim]  "
-            f"~{result.latency_reduction_pct:.0f}% faster  [dim]·[/dim]  "
-            f"{result.latency_ms:.0f}ms"
-        ),
-        border_style="blue",
-        padding=(1, 2),
-    ))
+    console.print(
+        Panel(
+            result.answer,
+            title=(
+                f"[bold blue]Speculative RAG Answer[/bold blue]  [dim]·[/dim]  "
+                f"draft {result.selected_draft_id}/{result.num_drafts}  [dim]·[/dim]  "
+                f"confidence {result.selected_draft.confidence_score:.0%}  [dim]·[/dim]  "
+                f"~{result.latency_reduction_pct:.0f}% faster  [dim]·[/dim]  "
+                f"{result.latency_ms:.0f}ms"
+            ),
+            border_style="blue",
+            padding=(1, 2),
+        )
+    )
 
 
 # ── a-rag ─────────────────────────────────────────────────────────────────────
@@ -1467,15 +1689,17 @@ def a_rag(
     Most cutting-edge agentic RAG pattern — retrieval as a decision, not a pipeline.
     """
     from core.arag import run_arag
-    from core.retrieval import retrieve
     from core.generation import get_backend
+    from core.retrieval import retrieve
 
     _print_header("A-RAG — Hierarchical Retrieval Interfaces")
     console.print(f"\n[bold]Question:[/bold] {question}\n")
 
     backend = get_backend()
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Agent selecting retrieval interfaces…", total=None)
         try:
             result = run_arag(
@@ -1517,18 +1741,20 @@ def a_rag(
         console.print(step_table)
 
     tools_summary = ", ".join(dict.fromkeys(result.tools_used))
-    console.print(Panel(
-        result.answer,
-        title=(
-            f"[bold cyan]A-RAG Answer[/bold cyan]  [dim]·[/dim]  "
-            f"{result.num_steps} steps  [dim]·[/dim]  "
-            f"{result.unique_chunks} chunks  [dim]·[/dim]  "
-            f"tools: {tools_summary}  [dim]·[/dim]  "
-            f"{result.latency_ms:.0f}ms"
-        ),
-        border_style="cyan",
-        padding=(1, 2),
-    ))
+    console.print(
+        Panel(
+            result.answer,
+            title=(
+                f"[bold cyan]A-RAG Answer[/bold cyan]  [dim]·[/dim]  "
+                f"{result.num_steps} steps  [dim]·[/dim]  "
+                f"{result.unique_chunks} chunks  [dim]·[/dim]  "
+                f"tools: {tools_summary}  [dim]·[/dim]  "
+                f"{result.latency_ms:.0f}ms"
+            ),
+            border_style="cyan",
+            padding=(1, 2),
+        )
+    )
 
 
 # ── lightrag ──────────────────────────────────────────────────────────────────
@@ -1554,41 +1780,44 @@ def lightrag_query(
     if level == "low":
         chunks = lr.low_level_retrieve(question)
         entities = lr._match_entities(question)
-        communities: list[str] = []
         resolved = "low"
     elif level == "high":
         chunks = lr.high_level_retrieve(question)
         entities = []
-        communities = [f"community_{i}" for i in range(len(chunks))]
         resolved = "high"
     elif level == "combined":
         result = lr.combined_retrieve(question)
         chunks = result.context_chunks
         entities = result.entities_used
-        communities = result.communities_used
         resolved = "combined"
     else:
         result = lr.auto_retrieve(question)
         chunks = result.context_chunks
         entities = result.entities_used
-        communities = result.communities_used
         resolved = result.resolved_level
 
     if not chunks:
-        console.print("[yellow]No results — run 'rag ingest --graph' first to build the knowledge graph.[/yellow]")
+        console.print(
+            "[yellow]No results — run 'rag ingest --graph' first to build the knowledge graph.[/yellow]"
+        )
         return
 
     level_color = {"low": "green", "high": "cyan", "combined": "magenta"}.get(resolved, "white")
-    console.print(f"[dim]Resolved level:[/dim] [{level_color}]{resolved}[/{level_color}]  [dim]|[/dim]  {len(chunks)} chunks  [dim]|[/dim]  {len(entities)} entities\n")
+    console.print(
+        f"[dim]Resolved level:[/dim] [{level_color}]{resolved}[/{level_color}]  [dim]|[/dim]  {len(chunks)} chunks  [dim]|[/dim]  {len(entities)} entities\n"
+    )
 
     for i, chunk in enumerate(chunks[:8], 1):
-        console.print(Panel(chunk[:300], title=f"[dim]Result {i}[/dim]", border_style="dim", padding=(0, 1)))
+        console.print(
+            Panel(chunk[:300], title=f"[dim]Result {i}[/dim]", border_style="dim", padding=(0, 1))
+        )
 
 
 @lightrag_app.command(name="stats")
 def lightrag_stats() -> None:
     """Show LightRAG graph and index statistics."""
     from core.light_rag import get_light_rag
+
     _print_header("LightRAG stats")
     lr = get_light_rag()
     stats = lr.stats()
@@ -1606,16 +1835,18 @@ def lightrag_update(
     path: Annotated[str, typer.Option("--path", "-p", help="Document to extract triples from")],
 ) -> None:
     """Incrementally update the LightRAG graph with triples from a new document."""
-    from core.light_rag import get_light_rag
-    from core.graph_rag import extract_triples
     from core.generation import get_backend
+    from core.graph_rag import extract_triples
     from core.ingestion import load_document
+    from core.light_rag import get_light_rag
 
     _print_header("LightRAG incremental update")
     backend = get_backend()
     lr = get_light_rag()
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Extracting triples…", total=None)
         try:
             pages, _ = load_document(path)
@@ -1648,8 +1879,8 @@ def check_context(
     Based on Google ICLR 2025. Returns a confidence score and recommendation:
     generate / retrieve_more / web_search / abstain.
     """
-    from core.retrieval import retrieve
     from core.generation import get_backend, make_crag_evaluator
+    from core.retrieval import retrieve
     from core.sufficient_context import check_sufficiency
 
     _print_header("sufficient context")
@@ -1658,7 +1889,9 @@ def check_context(
     backend = get_backend()
     req = QueryRequest(question=question, collection=collection, top_k=top_k, mode=QueryMode.HYBRID)
 
-    with Progress(SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console) as prog:
+    with Progress(
+        SpinnerColumn(), TextColumn("{task.description}"), TimeElapsedColumn(), console=console
+    ) as prog:
         task = prog.add_task("Retrieving…", total=None)
         evaluate_fn = make_crag_evaluator(backend) if settings.use_hybrid_search else None
         context = retrieve(req, generate_fn=backend.complete_raw, evaluate_fn=evaluate_fn)
@@ -1672,29 +1905,33 @@ def check_context(
         prog.update(task, completed=True)
 
     reco_colors = {
-        "generate":      "green",
+        "generate": "green",
         "retrieve_more": "yellow",
-        "web_search":    "cyan",
-        "abstain":       "red",
+        "web_search": "cyan",
+        "abstain": "red",
     }
     reco_color = reco_colors.get(result.recommendation, "white")
 
-    console.print(Panel(
-        f"Overall score:    [bold]{result.overall_score:.3f}[/bold]\n"
-        f"Density:          [bold]{result.density_score:.3f}[/bold]\n"
-        f"Coverage:         [bold]{result.coverage_score:.3f}[/bold]\n"
-        f"Chunks retrieved: [bold]{result.num_chunks}[/bold]\n"
-        f"Self-rating:      [bold]{result.self_rating if result.self_rating is not None else 'n/a'}[/bold]\n"
-        f"Recommendation:   [{reco_color}][bold]{result.recommendation.upper()}[/bold][/{reco_color}]\n\n"
-        f"[dim]{result.explanation}[/dim]",
-        title=f"[bold]Context Sufficiency[/bold]  [dim]·[/dim]  {'Sufficient' if result.is_sufficient else 'Insufficient'}",
-        border_style=reco_color,
-    ))
+    console.print(
+        Panel(
+            f"Overall score:    [bold]{result.overall_score:.3f}[/bold]\n"
+            f"Density:          [bold]{result.density_score:.3f}[/bold]\n"
+            f"Coverage:         [bold]{result.coverage_score:.3f}[/bold]\n"
+            f"Chunks retrieved: [bold]{result.num_chunks}[/bold]\n"
+            f"Self-rating:      [bold]{result.self_rating if result.self_rating is not None else 'n/a'}[/bold]\n"
+            f"Recommendation:   [{reco_color}][bold]{result.recommendation.upper()}[/bold][/{reco_color}]\n\n"
+            f"[dim]{result.explanation}[/dim]",
+            title=f"[bold]Context Sufficiency[/bold]  [dim]·[/dim]  {'Sufficient' if result.is_sufficient else 'Insufficient'}",
+            border_style=reco_color,
+        )
+    )
 
 
 # ── Second Brain commands ─────────────────────────────────────────────────────
 
-brain_app = typer.Typer(name="brain", help="Personal Second Brain — capture and query your own knowledge")
+brain_app = typer.Typer(
+    name="brain", help="Personal Second Brain — capture and query your own knowledge"
+)
 app.add_typer(brain_app)
 
 
@@ -1702,10 +1939,11 @@ app.add_typer(brain_app)
 def brain_add_note(
     text: Annotated[str, typer.Argument(help="Note text (or use --file to read from a file)")],
     title: Annotated[str, typer.Option("--title", "-t", help="Note title")] = "",
-    tags: Annotated[Optional[str], typer.Option("--tags", help="Comma-separated tags")] = None,
+    tags: Annotated[str | None, typer.Option("--tags", help="Comma-separated tags")] = None,
 ) -> None:
     """Add a quick text note to your Second Brain."""
     from core.brain import add_note
+
     _print_header("Second Brain · Add Note")
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
     with console.status("Saving note…"):
@@ -1716,11 +1954,14 @@ def brain_add_note(
 @brain_app.command(name="add-file")
 def brain_add_file(
     path: Annotated[str, typer.Argument(help="File path to ingest (PDF, TXT, MD, DOCX)")],
-    title: Annotated[str, typer.Option("--title", "-t", help="Display title (defaults to filename)")] = "",
-    tags: Annotated[Optional[str], typer.Option("--tags", help="Comma-separated tags")] = None,
+    title: Annotated[
+        str, typer.Option("--title", "-t", help="Display title (defaults to filename)")
+    ] = "",
+    tags: Annotated[str | None, typer.Option("--tags", help="Comma-separated tags")] = None,
 ) -> None:
     """Add a file to your Second Brain."""
     from core.brain import add_source
+
     _print_header("Second Brain · Add File")
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
     with console.status(f"Ingesting '{path}'…"):
@@ -1732,10 +1973,11 @@ def brain_add_file(
 def brain_add_url(
     url: Annotated[str, typer.Argument(help="URL to fetch and ingest")],
     title: Annotated[str, typer.Option("--title", "-t", help="Display title")] = "",
-    tags: Annotated[Optional[str], typer.Option("--tags", help="Comma-separated tags")] = None,
+    tags: Annotated[str | None, typer.Option("--tags", help="Comma-separated tags")] = None,
 ) -> None:
     """Fetch a URL and add it to your Second Brain."""
     from core.brain import add_source
+
     _print_header("Second Brain · Add URL")
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
     with console.status(f"Fetching '{url}'…"):
@@ -1746,13 +1988,19 @@ def brain_add_url(
 @brain_app.command(name="query")
 def brain_query(
     question: Annotated[str, typer.Argument(help="Question to ask your Second Brain")],
-    tags: Annotated[Optional[str], typer.Option("--tags", help="Filter by tags (comma-separated)")] = None,
-    days: Annotated[Optional[int], typer.Option("--days", "-d", help="Only search content added in the last N days")] = None,
+    tags: Annotated[
+        str | None, typer.Option("--tags", help="Filter by tags (comma-separated)")
+    ] = None,
+    days: Annotated[
+        int | None,
+        typer.Option("--days", "-d", help="Only search content added in the last N days"),
+    ] = None,
     top_k: Annotated[int, typer.Option("--top-k", "-k", help="Chunks to retrieve")] = 6,
 ) -> None:
     """Ask a question across your Second Brain with optional tag/time filters."""
     from core.brain import query_brain
-    _print_header(f"Second Brain · Query")
+
+    _print_header("Second Brain · Query")
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
 
     filters = []
@@ -1784,11 +2032,14 @@ def brain_query(
 
 @brain_app.command(name="sources")
 def brain_sources(
-    tags: Annotated[Optional[str], typer.Option("--tags", help="Filter by tags")] = None,
-    days: Annotated[Optional[int], typer.Option("--days", "-d", help="Show sources added in last N days")] = None,
+    tags: Annotated[str | None, typer.Option("--tags", help="Filter by tags")] = None,
+    days: Annotated[
+        int | None, typer.Option("--days", "-d", help="Show sources added in last N days")
+    ] = None,
 ) -> None:
     """List all sources in your Second Brain."""
     from core.brain import list_sources
+
     _print_header("Second Brain · Sources")
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
     sources = list_sources(tags=tag_list, days=days, limit=100)
@@ -1797,7 +2048,9 @@ def brain_sources(
         console.print("[yellow]No sources found.[/yellow]")
         return
 
-    tbl = Table("Type", "Title", "Tags", "Added", show_header=True, header_style="bold dim", show_lines=True)
+    tbl = Table(
+        "Type", "Title", "Tags", "Added", show_header=True, header_style="bold dim", show_lines=True
+    )
     for m in sources:
         brain_type = m.get("brain_type", "?")
         title = m.get("brain_title", m.get("source_file", "Unknown"))[:50]
@@ -1814,6 +2067,7 @@ def brain_sources(
 def brain_tags() -> None:
     """Show all tags used in your Second Brain and their chunk counts."""
     from core.brain import get_all_tags
+
     _print_header("Second Brain · Tags")
     tag_counts = get_all_tags()
     if not tag_counts:
@@ -1831,6 +2085,7 @@ def brain_digest(
 ) -> None:
     """Generate an LLM digest of recent additions to your Second Brain."""
     from core.brain import daily_digest
+
     label = "today" if days == 1 else f"last {days} days"
     _print_header(f"Second Brain · Digest ({label})")
     with console.status("Summarizing recent knowledge…"):
@@ -1841,13 +2096,18 @@ def brain_digest(
 @brain_app.command(name="watch")
 def brain_watch(
     directory: Annotated[str, typer.Argument(help="Directory to watch for new files")],
-    tags: Annotated[Optional[str], typer.Option("--tags", help="Tags to apply to auto-ingested files")] = None,
+    tags: Annotated[
+        str | None, typer.Option("--tags", help="Tags to apply to auto-ingested files")
+    ] = None,
 ) -> None:
     """Watch a folder and auto-ingest any new files into your Second Brain."""
     from core.brain import watch_folder
+
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
     _print_header(f"Second Brain · Watching '{directory}'")
-    console.print(f"[dim]Auto-ingest enabled. Tags: {tag_list or 'none'}. Press Ctrl+C to stop.[/dim]")
+    console.print(
+        f"[dim]Auto-ingest enabled. Tags: {tag_list or 'none'}. Press Ctrl+C to stop.[/dim]"
+    )
     watch_folder(directory, tags=tag_list)
 
 

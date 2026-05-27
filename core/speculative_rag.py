@@ -24,10 +24,9 @@ Paper: "Speculative RAG: Enhancing Retrieval Augmented Generation through Drafti
 from __future__ import annotations
 
 import logging
-import math
 import time
-from dataclasses import dataclass, field
-from typing import Callable
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from models import QueryMode, QueryRequest, RetrievalContext, RetrievalResult
 
@@ -44,7 +43,7 @@ class SpeculativeDraft:
     draft_id: int
     chunks: list[RetrievalResult]
     answer: str
-    confidence_score: float    # LLM self-rating normalised to [0, 1]
+    confidence_score: float  # LLM self-rating normalised to [0, 1]
     tokens_used: int
     latency_ms: float
 
@@ -61,7 +60,7 @@ class SpeculativeRAGResult:
     total_chunks_retrieved: int
     tokens_used: int
     latency_ms: float
-    latency_reduction_pct: float   # estimated vs. single full-context call
+    latency_reduction_pct: float  # estimated vs. single full-context call
 
     @property
     def selected_draft(self) -> SpeculativeDraft:
@@ -209,14 +208,16 @@ def run_speculative_rag(
             tokens = 0
 
         draft_ms = (time.perf_counter() - t_draft) * 1000
-        drafts.append(SpeculativeDraft(
-            draft_id=i,
-            chunks=chunks,
-            answer=answer,
-            confidence_score=0.0,   # filled in step 4
-            tokens_used=tokens,
-            latency_ms=draft_ms,
-        ))
+        drafts.append(
+            SpeculativeDraft(
+                draft_id=i,
+                chunks=chunks,
+                answer=answer,
+                confidence_score=0.0,  # filled in step 4
+                tokens_used=tokens,
+                latency_ms=draft_ms,
+            )
+        )
         logger.info("Draft %d/%d generated in %.0fms", i, actual_drafts, draft_ms)
 
     # ── 4. Score drafts ──────────────────────────────────────────────────────
@@ -228,7 +229,9 @@ def run_speculative_rag(
     best = max(drafts, key=lambda d: d.confidence_score)
     logger.info(
         "Selected draft %d (score=%.2f) from %d candidates",
-        best.draft_id, best.confidence_score, actual_drafts,
+        best.draft_id,
+        best.confidence_score,
+        actual_drafts,
     )
 
     total_tokens = sum(d.tokens_used for d in drafts)

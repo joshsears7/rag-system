@@ -1,0 +1,50 @@
+{
+  "dataset": "BEIR/SCIFACT",
+  "paper": "Wadden et al. (2020) \u2014 Fact or Fiction: Verifying Scientific Claims",
+  "n_queries": 25,
+  "n_corpus_docs": 224,
+  "llm_judge": "claude-sonnet-4-6",
+  "embeddings": "all-MiniLM-L6-v2",
+  "configs": [
+    {
+      "name": "naive",
+      "description": "Dense-only, no reranking",
+      "n_queries": 25,
+      "mean_recall_at_k": 1.0,
+      "mean_faithfulness": 3.0,
+      "mean_relevancy": 0.7419,
+      "p50_latency_ms": 4215.8,
+      "error": ""
+    },
+    {
+      "name": "hybrid",
+      "description": "Dense + BM25 + RRF",
+      "n_queries": 25,
+      "mean_recall_at_k": 1.0,
+      "mean_faithfulness": 3.4167,
+      "mean_relevancy": 0.7403,
+      "p50_latency_ms": 7581.5,
+      "error": ""
+    },
+    {
+      "name": "hybrid+rerank",
+      "description": "Hybrid + cross-encoder reranking",
+      "n_queries": 25,
+      "mean_recall_at_k": 1.0,
+      "mean_faithfulness": 3.4167,
+      "mean_relevancy": 0.7357,
+      "p50_latency_ms": 7577.5,
+      "error": ""
+    },
+    {
+      "name": "full_stack",
+      "description": "Hybrid + reranking + HyDE",
+      "n_queries": 25,
+      "mean_recall_at_k": 0.94,
+      "mean_faithfulness": 3.04,
+      "mean_relevancy": 0.7111,
+      "p50_latency_ms": 14279.4,
+      "error": ""
+    }
+  ]
+}

@@ -48,16 +48,22 @@ class Settings(BaseSettings):
     )
 
     # ── Anthropic / Claude ────────────────────────────────────────────────────
-    anthropic_api_key: str = Field(default="", description="Anthropic API key (required for claude backend)")
+    anthropic_api_key: str = Field(
+        default="", description="Anthropic API key (required for claude backend)"
+    )
     claude_model: str = Field(default="claude-sonnet-4-6", description="Claude model ID")
 
     # ── OpenAI (optional) ─────────────────────────────────────────────────────
-    openai_api_key: str = Field(default="", description="OpenAI API key (required for openai backend)")
+    openai_api_key: str = Field(
+        default="", description="OpenAI API key (required for openai backend)"
+    )
     openai_model: str = Field(default="gpt-4o-mini", description="OpenAI model ID")
 
     # ── Ollama ────────────────────────────────────────────────────────────────
     ollama_base_url: str = Field(default="http://localhost:11434", description="Ollama server URL")
-    ollama_model: str = Field(default="llama3.2", description="Ollama model name (must be pulled first)")
+    ollama_model: str = Field(
+        default="llama3.2", description="Ollama model name (must be pulled first)"
+    )
 
     # ── Embeddings ────────────────────────────────────────────────────────────
     embedding_model: str = Field(
@@ -74,34 +80,66 @@ class Settings(BaseSettings):
         default=Path("./data/chroma_db"),
         description="Directory for persistent ChromaDB storage",
     )
-    default_collection: str = Field(default="default", description="Default knowledge base collection name")
+    default_collection: str = Field(
+        default="default", description="Default knowledge base collection name"
+    )
 
     # ── Retrieval ─────────────────────────────────────────────────────────────
     top_k: int = Field(default=6, ge=1, le=50, description="Number of chunks to retrieve")
-    similarity_threshold: float = Field(default=0.20, ge=0.0, le=1.0, description="Minimum cosine similarity to include a result")
-    mmr_lambda: float = Field(default=0.5, ge=0.0, le=1.0, description="MMR lambda: 1.0 = pure relevance, 0.0 = pure diversity")
-    use_reranker: bool = Field(default=True, description="Apply cross-encoder reranking after retrieval")
+    similarity_threshold: float = Field(
+        default=0.20, ge=0.0, le=1.0, description="Minimum cosine similarity to include a result"
+    )
+    mmr_lambda: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description="MMR lambda: 1.0 = pure relevance, 0.0 = pure diversity",
+    )
+    use_reranker: bool = Field(
+        default=True, description="Apply cross-encoder reranking after retrieval"
+    )
     reranker_model: str = Field(
         default="cross-encoder/ms-marco-MiniLM-L-6-v2",
         description="Cross-encoder model for reranking",
     )
-    use_hyde: bool = Field(default=False, description="Use HyDE (Hypothetical Document Embeddings) for query expansion")
-    use_multi_query: bool = Field(default=False, description="Expand query into multiple sub-queries")
-    use_hybrid_search: bool = Field(default=True, description="Combine dense + sparse (BM25) retrieval")
-    hybrid_alpha: float = Field(default=0.7, ge=0.0, le=1.0, description="Weight for dense search in hybrid mode (1-alpha for BM25)")
+    use_hyde: bool = Field(
+        default=False, description="Use HyDE (Hypothetical Document Embeddings) for query expansion"
+    )
+    use_multi_query: bool = Field(
+        default=False, description="Expand query into multiple sub-queries"
+    )
+    use_hybrid_search: bool = Field(
+        default=True, description="Combine dense + sparse (BM25) retrieval"
+    )
+    hybrid_alpha: float = Field(
+        default=0.7,
+        ge=0.0,
+        le=1.0,
+        description="Weight for dense search in hybrid mode (1-alpha for BM25)",
+    )
 
     # ── Chunking ──────────────────────────────────────────────────────────────
-    chunk_size: int = Field(default=512, ge=64, le=4096, description="Target chunk size in characters")
-    chunk_overlap: int = Field(default=64, ge=0, le=512, description="Overlap between consecutive chunks")
-    use_semantic_chunking: bool = Field(default=False, description="Use semantic (sentence-boundary) chunking instead of recursive")
+    chunk_size: int = Field(
+        default=512, ge=64, le=4096, description="Target chunk size in characters"
+    )
+    chunk_overlap: int = Field(
+        default=64, ge=0, le=512, description="Overlap between consecutive chunks"
+    )
+    use_semantic_chunking: bool = Field(
+        default=False, description="Use semantic (sentence-boundary) chunking instead of recursive"
+    )
 
     # ── Generation ────────────────────────────────────────────────────────────
     max_tokens: int = Field(default=1024, ge=64, le=8192, description="Max tokens for LLM response")
-    temperature: float = Field(default=0.2, ge=0.0, le=2.0, description="LLM temperature (lower = more factual)")
+    temperature: float = Field(
+        default=0.2, ge=0.0, le=2.0, description="LLM temperature (lower = more factual)"
+    )
 
     # ── Caching ───────────────────────────────────────────────────────────────
     enable_cache: bool = Field(default=True, description="Enable semantic query cache")
-    cache_similarity_threshold: float = Field(default=0.95, description="Similarity threshold for cache hits")
+    cache_similarity_threshold: float = Field(
+        default=0.95, description="Similarity threshold for cache hits"
+    )
     cache_max_size: int = Field(default=500, description="Max number of cached query-answer pairs")
 
     # ── API Server ────────────────────────────────────────────────────────────
@@ -174,8 +212,12 @@ class Settings(BaseSettings):
     )
 
     # ── Second Brain ──────────────────────────────────────────────────────────
-    brain_collection: str = Field(default="second_brain", description="ChromaDB collection name for the Second Brain")
-    brain_watch_dir: Path | None = Field(default=None, description="Directory to watch for auto-ingest (optional)")
+    brain_collection: str = Field(
+        default="second_brain", description="ChromaDB collection name for the Second Brain"
+    )
+    brain_watch_dir: Path | None = Field(
+        default=None, description="Directory to watch for auto-ingest (optional)"
+    )
 
     # ── GraphRAG Community Detection (Microsoft style) ────────────────────────
     graphrag_community_detection: bool = Field(
@@ -190,7 +232,8 @@ class Settings(BaseSettings):
     )
     sufficient_context_threshold: float = Field(
         default=0.45,
-        ge=0.0, le=1.0,
+        ge=0.0,
+        le=1.0,
         description="Sufficiency score below which the system retrieves more or abstains [0-1]",
     )
     sufficient_context_self_rating: bool = Field(
@@ -201,12 +244,14 @@ class Settings(BaseSettings):
     # ── CoT-RAG (EMNLP 2025) ─────────────────────────────────────────────────
     cot_max_steps: int = Field(
         default=4,
-        ge=1, le=10,
+        ge=1,
+        le=10,
         description="Maximum reasoning steps for CoT-RAG",
     )
     cot_top_k_per_step: int = Field(
         default=3,
-        ge=1, le=20,
+        ge=1,
+        le=20,
         description="Chunks to retrieve per CoT reasoning step",
     )
 

@@ -16,8 +16,6 @@ from __future__ import annotations
 import logging
 import time
 from pathlib import Path
-from typing import Iterator
-from urllib.parse import urlparse
 
 import chromadb
 import requests
@@ -25,8 +23,6 @@ from bs4 import BeautifulSoup
 from langchain_community.document_loaders import (
     Docx2txtLoader,
     PyPDFLoader,
-    TextLoader,
-    UnstructuredMarkdownLoader,
 )
 from sentence_transformers import SentenceTransformer
 
@@ -44,8 +40,14 @@ def get_embedding_model() -> SentenceTransformer:
     """Return the cached SentenceTransformer instance (lazy load on first call)."""
     global _embedding_model
     if _embedding_model is None:
-        logger.info("Loading embedding model '%s' on device '%s'…", settings.embedding_model, settings.embedding_device)
-        _embedding_model = SentenceTransformer(settings.embedding_model, device=settings.embedding_device)
+        logger.info(
+            "Loading embedding model '%s' on device '%s'…",
+            settings.embedding_model,
+            settings.embedding_device,
+        )
+        _embedding_model = SentenceTransformer(
+            settings.embedding_model, device=settings.embedding_device
+        )
         logger.info("Embedding model loaded.")
     return _embedding_model
 
@@ -83,7 +85,7 @@ def get_or_create_collection(name: str) -> chromadb.Collection:
 def _detect_doc_type(path: str) -> DocumentType:
     """Infer document type from extension or URL scheme."""
     lower = path.lower()
-    if lower.startswith("http://") or lower.startswith("https://"):
+    if lower.startswith(("http://", "https://")):
         return DocumentType.URL
     suffix = Path(lower).suffix
     return {
@@ -181,7 +183,9 @@ def embed_chunks(chunks: list[DocumentChunk]) -> list[DocumentChunk]:
     """
     model = get_embedding_model()
     texts = [c.text for c in chunks]
-    embeddings = model.encode(texts, batch_size=32, show_progress_bar=False, normalize_embeddings=True)
+    embeddings = model.encode(
+        texts, batch_size=32, show_progress_bar=False, normalize_embeddings=True
+    )
     for chunk, emb in zip(chunks, embeddings):
         chunk.embedding = emb.tolist()
     return chunks
@@ -190,7 +194,9 @@ def embed_chunks(chunks: list[DocumentChunk]) -> list[DocumentChunk]:
 def embed_texts(texts: list[str]) -> list[list[float]]:
     """Embed a list of raw strings. Used by retrieval and HyDE."""
     model = get_embedding_model()
-    embeddings = model.encode(texts, batch_size=32, show_progress_bar=False, normalize_embeddings=True)
+    embeddings = model.encode(
+        texts, batch_size=32, show_progress_bar=False, normalize_embeddings=True
+    )
     return [e.tolist() for e in embeddings]
 
 
@@ -201,9 +207,7 @@ def _get_existing_hashes(collection: chromadb.Collection) -> set[str]:
     """Fetch all content hashes already stored in the collection."""
     try:
         result = collection.get(include=["metadatas"])
-        return {
-            m.get("content_hash", "") for m in (result.get("metadatas") or []) if m
-        }
+        return {m.get("content_hash", "") for m in (result.get("metadatas") or []) if m}
     except Exception as e:
         logger.warning("Could not fetch existing hashes: %s", e)
         return set()
@@ -314,6 +318,7 @@ def ingest_document(
         try:
             from core.contextual_retrieval import contextualize_chunks
             from core.generation import get_backend
+
             backend = get_backend()
             full_doc_text = "\n\n".join(text for text, _ in pages if text.strip())
             chunk_texts = [c.text for c in new_chunks]
@@ -333,6 +338,7 @@ def ingest_document(
     if settings.enable_pii_redaction:
         try:
             from core.security import redact_pii
+
             total_redactions = 0
             for chunk in new_chunks:
                 result = redact_pii(chunk.text, use_presidio=settings.enable_pii_presidio)
@@ -340,7 +346,11 @@ def ingest_document(
                     chunk.text = result.redacted_text
                     total_redactions += result.redaction_count
             if total_redactions:
-                logger.info("PII redaction: %d redactions across %d chunks", total_redactions, len(new_chunks))
+                logger.info(
+                    "PII redaction: %d redactions across %d chunks",
+                    total_redactions,
+                    len(new_chunks),
+                )
         except Exception as e:
             logger.warning("PII redaction failed: %s", e)
 
@@ -356,7 +366,9 @@ def ingest_document(
         meta = c.metadata.model_dump()
         # ChromaDB requires flat dict with primitive values
         meta["timestamp_ingested"] = meta["timestamp_ingested"].isoformat()
-        meta["doc_type"] = meta["doc_type"].value if hasattr(meta["doc_type"], "value") else str(meta["doc_type"])
+        meta["doc_type"] = (
+            meta["doc_type"].value if hasattr(meta["doc_type"], "value") else str(meta["doc_type"])
+        )
         meta["page_number"] = meta["page_number"] if meta["page_number"] is not None else -1
         meta["section_title"] = meta["section_title"] or ""
         metadatas.append(meta)
@@ -374,13 +386,17 @@ def ingest_document(
     elapsed = time.perf_counter() - start_time
     logger.info(
         "Ingested %d new chunks into '%s' (skipped %d duplicates) in %.2fs",
-        len(new_chunks), collection_name, skipped, elapsed,
+        len(new_chunks),
+        collection_name,
+        skipped,
+        elapsed,
     )
 
     # Invalidate BM25 cache for this collection so next query rebuilds the index
     if len(new_chunks) > 0:
         try:
             from core.retrieval import invalidate_bm25_cache
+
             invalidate_bm25_cache(collection_name)
         except Exception:
             pass  # non-fatal — old index will still work, just stale
@@ -455,11 +471,13 @@ def list_collections() -> list[dict]:
         try:
             count = col.count()
             meta = col.metadata or {}
-            result.append({
-                "name": col.name,
-                "document_count": count,
-                "embedding_model": meta.get("embedding_model", "unknown"),
-            })
+            result.append(
+                {
+                    "name": col.name,
+                    "document_count": count,
+                    "embedding_model": meta.get("embedding_model", "unknown"),
+                }
+            )
         except Exception as e:
             logger.warning("Could not get info for collection '%s': %s", col.name, e)
     return result

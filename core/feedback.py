@@ -23,11 +23,11 @@ import json
 import logging
 import sqlite3
 import uuid
+from collections.abc import Generator
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
-from typing import Generator
 
 from pydantic import BaseModel, Field
 
@@ -42,10 +42,10 @@ DB_PATH = Path("./data/feedback.db")
 class FeedbackType(str, Enum):
     THUMBS_UP = "thumbs_up"
     THUMBS_DOWN = "thumbs_down"
-    CORRECTION = "correction"          # user provides correct answer
+    CORRECTION = "correction"  # user provides correct answer
     SOURCE_IRRELEVANT = "source_irrelevant"  # a cited source wasn't relevant
     SOURCE_HELPFUL = "source_helpful"  # a specific source was great
-    INCOMPLETE = "incomplete"          # answer was missing info
+    INCOMPLETE = "incomplete"  # answer was missing info
 
 
 class FeedbackEntry(BaseModel):
@@ -57,11 +57,11 @@ class FeedbackEntry(BaseModel):
     collection: str
     sources_used: list[str] = Field(default_factory=list)
     feedback_type: FeedbackType
-    correction: str | None = None      # user's preferred answer (if correction)
-    source_feedback: str | None = None # which specific source (if source feedback)
-    rating: int | None = None          # 1-5 star rating (optional)
+    correction: str | None = None  # user's preferred answer (if correction)
+    source_feedback: str | None = None  # which specific source (if source feedback)
+    rating: int | None = None  # 1-5 star rating (optional)
     session_id: str | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     metadata: dict = Field(default_factory=dict)
 
 
@@ -71,11 +71,11 @@ class FeedbackSummary(BaseModel):
     total_feedback: int
     thumbs_up: int
     thumbs_down: int
-    satisfaction_rate: float          # thumbs_up / (thumbs_up + thumbs_down)
+    satisfaction_rate: float  # thumbs_up / (thumbs_up + thumbs_down)
     corrections_count: int
-    top_failing_queries: list[str]    # most downvoted questions
-    top_helpful_sources: list[str]    # most upvoted sources
-    top_failing_sources: list[str]    # most flagged as irrelevant
+    top_failing_queries: list[str]  # most downvoted questions
+    top_helpful_sources: list[str]  # most upvoted sources
+    top_failing_sources: list[str]  # most flagged as irrelevant
 
 
 # ── SQLite storage ────────────────────────────────────────────────────────────
@@ -144,26 +144,29 @@ class FeedbackStore:
     def record(self, entry: FeedbackEntry) -> str:
         """Persist a feedback entry. Returns the feedback_id."""
         with self._connect() as conn:
-            conn.execute("""
+            conn.execute(
+                """
                 INSERT OR REPLACE INTO feedback
                 (feedback_id, question, answer, collection, sources_used,
                  feedback_type, correction, source_feedback, rating,
                  session_id, created_at, metadata)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                entry.feedback_id,
-                entry.question,
-                entry.answer[:2000],
-                entry.collection,
-                json.dumps(entry.sources_used),
-                entry.feedback_type.value,
-                entry.correction,
-                entry.source_feedback,
-                entry.rating,
-                entry.session_id,
-                entry.created_at.isoformat(),
-                json.dumps(entry.metadata),
-            ))
+            """,
+                (
+                    entry.feedback_id,
+                    entry.question,
+                    entry.answer[:2000],
+                    entry.collection,
+                    json.dumps(entry.sources_used),
+                    entry.feedback_type.value,
+                    entry.correction,
+                    entry.source_feedback,
+                    entry.rating,
+                    entry.session_id,
+                    entry.created_at.isoformat(),
+                    json.dumps(entry.metadata),
+                ),
+            )
         logger.info("Feedback recorded: %s on '%s'", entry.feedback_type.value, entry.question[:60])
         return entry.feedback_id
 
@@ -192,7 +195,7 @@ class FeedbackStore:
             satisfaction = thumbs_up / denom if denom > 0 else 0.0
 
             # Top failing queries (most downvoted)
-            failing = conn.execute(
+            conn.execute(
                 f"SELECT question, COUNT(*) as cnt FROM feedback "
                 f"{filter_clause + ' AND' if filter_clause else 'WHERE'} feedback_type = 'thumbs_down' "
                 "GROUP BY question ORDER BY cnt DESC LIMIT 5",
@@ -202,7 +205,7 @@ class FeedbackStore:
             failing_q = f"""
                 SELECT question, COUNT(*) as cnt FROM feedback
                 WHERE feedback_type = 'thumbs_down'
-                {'AND collection = ?' if collection else ''}
+                {"AND collection = ?" if collection else ""}
                 GROUP BY question ORDER BY cnt DESC LIMIT 5
             """
             failing_rows = conn.execute(failing_q, (collection,) if collection else ()).fetchall()
@@ -212,7 +215,7 @@ class FeedbackStore:
             helpful_q = f"""
                 SELECT source_feedback, COUNT(*) as cnt FROM feedback
                 WHERE feedback_type = 'source_helpful' AND source_feedback IS NOT NULL
-                {'AND collection = ?' if collection else ''}
+                {"AND collection = ?" if collection else ""}
                 GROUP BY source_feedback ORDER BY cnt DESC LIMIT 5
             """
             helpful_rows = conn.execute(helpful_q, (collection,) if collection else ()).fetchall()
@@ -222,10 +225,12 @@ class FeedbackStore:
             failing_src_q = f"""
                 SELECT source_feedback, COUNT(*) as cnt FROM feedback
                 WHERE feedback_type = 'source_irrelevant' AND source_feedback IS NOT NULL
-                {'AND collection = ?' if collection else ''}
+                {"AND collection = ?" if collection else ""}
                 GROUP BY source_feedback ORDER BY cnt DESC LIMIT 5
             """
-            failing_src_rows = conn.execute(failing_src_q, (collection,) if collection else ()).fetchall()
+            failing_src_rows = conn.execute(
+                failing_src_q, (collection,) if collection else ()
+            ).fetchall()
             top_failing_sources = [r["source_feedback"] for r in failing_src_rows]
 
         return FeedbackSummary(
@@ -250,13 +255,20 @@ class FeedbackStore:
         q = f"""
             SELECT question, answer, correction FROM feedback
             WHERE feedback_type = 'correction' AND correction IS NOT NULL
-            {'AND collection = ?' if collection else ''}
+            {"AND collection = ?" if collection else ""}
             ORDER BY created_at DESC LIMIT ?
         """
         params = (collection, limit) if collection else (limit,)
         with self._connect() as conn:
             rows = conn.execute(q, params).fetchall()
-        return [{"question": r["question"], "bad_answer": r["answer"], "correct_answer": r["correction"]} for r in rows]
+        return [
+            {
+                "question": r["question"],
+                "bad_answer": r["answer"],
+                "correct_answer": r["correction"],
+            }
+            for r in rows
+        ]
 
     def mine_contrastive_pairs(self, collection: str | None = None) -> list[dict]:
         """
@@ -271,12 +283,14 @@ class FeedbackStore:
         # From corrections: (question, correct_answer=positive, bad_answer=negative)
         corrections = self.get_corrections(collection)
         for c in corrections:
-            pairs.append({
-                "anchor": c["question"],
-                "positive": c["correct_answer"],
-                "negative": c["bad_answer"],
-                "source": "correction",
-            })
+            pairs.append(
+                {
+                    "anchor": c["question"],
+                    "positive": c["correct_answer"],
+                    "negative": c["bad_answer"],
+                    "source": "correction",
+                }
+            )
 
         # From thumbs: group questions with both thumbs_up and thumbs_down answers
         q = f"""
@@ -284,7 +298,7 @@ class FeedbackStore:
                    GROUP_CONCAT(CASE WHEN feedback_type='thumbs_up' THEN answer END) as good,
                    GROUP_CONCAT(CASE WHEN feedback_type='thumbs_down' THEN answer END) as bad
             FROM feedback
-            {'WHERE collection = ?' if collection else ''}
+            {"WHERE collection = ?" if collection else ""}
             GROUP BY question
             HAVING good IS NOT NULL AND bad IS NOT NULL
             LIMIT 200
@@ -294,12 +308,14 @@ class FeedbackStore:
 
         for row in rows:
             if row["good"] and row["bad"]:
-                pairs.append({
-                    "anchor": row["question"],
-                    "positive": row["good"][:500],
-                    "negative": row["bad"][:500],
-                    "source": "thumbs",
-                })
+                pairs.append(
+                    {
+                        "anchor": row["question"],
+                        "positive": row["good"][:500],
+                        "negative": row["bad"][:500],
+                        "source": "thumbs",
+                    }
+                )
 
         logger.info("Mined %d contrastive pairs for fine-tuning", len(pairs))
         return pairs
@@ -313,7 +329,10 @@ class FeedbackStore:
         """
         filter_q = "WHERE collection = ?" if collection else ""
         with self._connect() as conn:
-            rows = conn.execute(f"SELECT * FROM feedback {filter_q} ORDER BY created_at", (collection,) if collection else ()).fetchall()
+            rows = conn.execute(
+                f"SELECT * FROM feedback {filter_q} ORDER BY created_at",
+                (collection,) if collection else (),
+            ).fetchall()
 
         with open(output_path, "w", encoding="utf-8") as f:
             for row in rows:

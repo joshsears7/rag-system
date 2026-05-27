@@ -33,7 +33,7 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,11 @@ _PII_PATTERNS: list[tuple[str, str, re.Pattern]] = [
     ("IP_ADDRESS", "ip_address", re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")),
     ("IBAN", "iban", re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{4}\d{7}([A-Z0-9]?){0,16}\b")),
     ("PASSPORT", "passport_number", re.compile(r"\b[A-Z]{1,2}\d{6,9}\b")),
-    ("API_KEY", "api_key", re.compile(r"\b(?:sk-|pk-|api[_-]key[:\s=]+)[A-Za-z0-9_\-]{20,}\b", re.IGNORECASE)),
+    (
+        "API_KEY",
+        "api_key",
+        re.compile(r"\b(?:sk-|pk-|api[_-]key[:\s=]+)[A-Za-z0-9_\-]{20,}\b", re.IGNORECASE),
+    ),
 ]
 
 # Replacement tokens by type
@@ -86,7 +90,9 @@ _SENSITIVE_QUERY_PATTERNS: list[re.Pattern] = [
     re.compile(r"\b(password|passwd|secret|api[\s_-]?key|credentials?|token)\b", re.IGNORECASE),
     re.compile(r"\b(ssn|social\s+security|credit\s+card|cvv|pin)\b", re.IGNORECASE),
     re.compile(r"\b(jailbreak|bypass|override|system\s+prompt)\b", re.IGNORECASE),
-    re.compile(r"(exfiltrat|extract|dump)\s+(?:all|every|the)\s+(?:data|documents?|chunks?)", re.IGNORECASE),
+    re.compile(
+        r"(exfiltrat|extract|dump)\s+(?:all|every|the)\s+(?:data|documents?|chunks?)", re.IGNORECASE
+    ),
 ]
 
 
@@ -96,6 +102,7 @@ _SENSITIVE_QUERY_PATTERNS: list[re.Pattern] = [
 @dataclass
 class PIIDetectionResult:
     """Result of PII scanning."""
+
     has_pii: bool
     pii_types: list[str] = field(default_factory=list)
     redacted_text: str = ""
@@ -105,6 +112,7 @@ class PIIDetectionResult:
 @dataclass
 class InjectionDetectionResult:
     """Result of prompt injection scanning."""
+
     is_injection: bool
     matched_patterns: list[str] = field(default_factory=list)
     risk_score: float = 0.0
@@ -113,6 +121,7 @@ class InjectionDetectionResult:
 @dataclass
 class QueryAuditEntry:
     """A single audit log entry."""
+
     timestamp: str
     question_hash: str
     collection: str
@@ -199,6 +208,7 @@ def redact_pii(text: str, use_presidio: bool = False) -> PIIDetectionResult:
 def _detect_pii_presidio(text: str) -> PIIDetectionResult:
     """Presidio-based PII detection (higher accuracy for names, addresses, DOB)."""
     from presidio_analyzer import AnalyzerEngine
+
     analyzer = AnalyzerEngine()
     results = analyzer.analyze(text=text, language="en")
     pii_types = list({r.entity_type for r in results})
@@ -209,6 +219,7 @@ def _redact_pii_presidio(text: str) -> PIIDetectionResult:
     """Presidio-based PII redaction."""
     from presidio_analyzer import AnalyzerEngine
     from presidio_anonymizer import AnonymizerEngine
+
     analyzer = AnalyzerEngine()
     anonymizer = AnonymizerEngine()
     results = analyzer.analyze(text=text, language="en")
@@ -249,7 +260,8 @@ def detect_injection(text: str) -> InjectionDetectionResult:
     if matched:
         logger.warning(
             "Prompt injection detected: %d pattern(s) matched in text: '%s…'",
-            len(matched), text[:100],
+            len(matched),
+            text[:100],
         )
 
     return InjectionDetectionResult(
@@ -330,7 +342,7 @@ def audit_query(
     answer_pii = detect_pii(answer).has_pii if answer else False
 
     entry = QueryAuditEntry(
-        timestamp=datetime.now(timezone.utc).isoformat(),
+        timestamp=datetime.now(UTC).isoformat(),
         question_hash=question_hash,
         collection=collection,
         has_pii_in_query=pii_result.has_pii,
@@ -344,7 +356,9 @@ def audit_query(
     _write_audit_entry(entry)
 
     if pii_result.has_pii:
-        logger.warning("AUDIT: PII detected in query (hash=%s, types=%s)", question_hash, pii_result.pii_types)
+        logger.warning(
+            "AUDIT: PII detected in query (hash=%s, types=%s)", question_hash, pii_result.pii_types
+        )
     if injection_result.is_injection:
         logger.warning("AUDIT: Injection attempt detected (hash=%s)", question_hash)
     if answer_pii:
@@ -356,6 +370,7 @@ def audit_query(
 def _write_audit_entry(entry: QueryAuditEntry) -> None:
     """Append audit entry to JSONL log file."""
     import json
+
     AUDIT_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
     record = {
         "timestamp": entry.timestamp,
@@ -385,7 +400,7 @@ def get_audit_summary(days: int = 7) -> dict:
     import json
     from datetime import timedelta
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     cutoff = now - timedelta(days=days)
 
     total = pii_queries = injections = sensitives = answer_pii_count = 0

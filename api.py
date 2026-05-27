@@ -31,11 +31,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator, AsyncGenerator
 
-from fastapi import FastAPI, HTTPException, Path, status
+from fastapi import FastAPI, HTTPException
+from fastapi import Path as FastAPIPath
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -63,16 +64,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("API starting — warming up models…")
     try:
         from core.ingestion import get_embedding_model
+
         get_embedding_model()
     except Exception as e:
         logger.warning("Embedding warm-up failed: %s", e)
     try:
         from core.generation import get_backend
+
         get_backend()
     except Exception as e:
         logger.warning("LLM backend warm-up failed: %s", e)
     try:
         from core.graph_rag import get_knowledge_graph
+
         get_knowledge_graph()
     except Exception as e:
         logger.warning("Graph warm-up failed: %s", e)
@@ -128,6 +132,7 @@ async def health_check() -> HealthResponse:
     graph_stats = {"nodes": 0, "edges": 0}
     try:
         from core.graph_rag import get_knowledge_graph
+
         graph_stats = get_knowledge_graph().stats()
     except Exception:
         pass
@@ -148,14 +153,20 @@ async def health_check() -> HealthResponse:
 
 class IngestRequestExtended(IngestRequest):
     """Extended ingest request with advanced options."""
-    chunking_strategy: str = Field(default="recursive", description="recursive | semantic | hierarchical")
-    extract_graph: bool = Field(default=False, description="Extract entities/relations into knowledge graph")
+
+    chunking_strategy: str = Field(
+        default="recursive", description="recursive | semantic | hierarchical"
+    )
+    extract_graph: bool = Field(
+        default=False, description="Extract entities/relations into knowledge graph"
+    )
     generate_summary: bool = Field(default=False, description="Generate LLM summary at ingest time")
     analyze_document: bool = Field(default=True, description="Run document quality analysis")
 
 
 class IngestResultExtended(IngestResult):
     """Extended ingest result with analysis and graph stats."""
+
     quality_score: float = Field(default=1.0)
     language: str = Field(default="unknown")
     pii_warnings: list[str] = Field(default_factory=list)
@@ -170,17 +181,19 @@ async def ingest(request: IngestRequestExtended) -> IngestResultExtended:
     Ingest a document with optional document analysis and knowledge graph extraction.
     Supports PDF, TXT, DOCX, Markdown, and URLs.
     """
-    from core.ingestion import ingest_document, load_document
     from core.document_processor import analyze_document
-    from core.graph_rag import get_knowledge_graph, extract_triples
+    from core.graph_rag import extract_triples, get_knowledge_graph
+    from core.ingestion import ingest_document, load_document
 
     # Reject path traversal attempts on local file paths
     src = request.file_path
-    if not (src.startswith("http://") or src.startswith("https://")):
+    if not src.startswith(("http://", "https://")):
         resolved = Path(src).resolve()
         allowed = Path(".").resolve()
         if not str(resolved).startswith(str(allowed)):
-            raise HTTPException(status_code=400, detail="file_path must be within the working directory or a URL")
+            raise HTTPException(
+                status_code=400, detail="file_path must be within the working directory or a URL"
+            )
 
     try:
         result = ingest_document(
@@ -206,9 +219,15 @@ async def ingest(request: IngestRequestExtended) -> IngestResultExtended:
             llm_fn = None
             if request.generate_summary:
                 from core.generation import get_backend
+
                 llm_fn = get_backend().complete_raw
 
-            analysis = analyze_document(full_text, request.file_path, llm_fn=llm_fn, generate_summary=request.generate_summary)
+            analysis = analyze_document(
+                full_text,
+                request.file_path,
+                llm_fn=llm_fn,
+                generate_summary=request.generate_summary,
+            )
             quality_score = analysis.quality_score
             language = analysis.language
             pii_warnings = analysis.pii_warnings
@@ -222,6 +241,7 @@ async def ingest(request: IngestRequestExtended) -> IngestResultExtended:
     if request.extract_graph and result.chunks_added > 0:
         try:
             from core.generation import get_backend
+
             graph = get_knowledge_graph()
             backend = get_backend()
             pages, _ = load_document(request.file_path)
@@ -234,7 +254,9 @@ async def ingest(request: IngestRequestExtended) -> IngestResultExtended:
         except Exception as e:
             logger.warning("Graph extraction failed: %s", e)
 
-    log_ingest_event(request.file_path, request.collection, result.chunks_added, result.elapsed_seconds)
+    log_ingest_event(
+        request.file_path, request.collection, result.chunks_added, result.elapsed_seconds
+    )
 
     return IngestResultExtended(
         **result.model_dump(),
@@ -252,6 +274,7 @@ async def ingest(request: IngestRequestExtended) -> IngestResultExtended:
 
 class QueryRequestExtended(QueryRequest):
     """Extended query with graph RAG and routing options."""
+
     use_graph: bool = Field(default=False, description="Augment with knowledge graph context")
     auto_route: bool = Field(default=False, description="Auto-select collection based on query")
     session_id: str | None = Field(default=None, description="Session ID for conversation context")
@@ -259,6 +282,7 @@ class QueryRequestExtended(QueryRequest):
 
 class QueryResponseExtended(QueryResponse):
     """Extended response with graph and routing info."""
+
     graph_entities_found: list[str] = Field(default_factory=list)
     graph_triples_used: int = Field(default=0)
     routed_to: str | None = Field(default=None)
@@ -269,15 +293,11 @@ async def query(request: QueryRequestExtended) -> QueryResponseExtended:
     """
     Query with hybrid retrieval, reranking, optional GraphRAG, and conversation context.
     """
-    from core.generation import answer_question, get_backend, SYSTEM_PROMPT, build_user_prompt, extract_sources
-    from core.retrieval import retrieve, get_cache
-    from core.graph_rag import get_knowledge_graph, retrieve_graph_context
     from core.conversation import get_or_create_session
+    from core.generation import answer_question, get_backend
+    from core.graph_rag import get_knowledge_graph, retrieve_graph_context
     from core.router import get_router
-    from models import QueryMode
-    import time
 
-    start = time.perf_counter()
     backend = get_backend()
 
     # Auto-routing
@@ -288,13 +308,12 @@ async def query(request: QueryRequestExtended) -> QueryResponseExtended:
         request = request.model_copy(update={"collection": routed_to})
 
     # Conversation context
-    conv_context = ""
     if request.session_id:
         session = get_or_create_session(request.session_id)
         # Resolve references ("it", "that") using conversation history
         resolved_q = session.resolve_references(request.question, backend.complete_raw)
         request = request.model_copy(update={"question": resolved_q})
-        conv_context = session.build_context_prompt()
+        session.build_context_prompt()
 
     try:
         response = answer_question(request)
@@ -312,29 +331,50 @@ async def query(request: QueryRequestExtended) -> QueryResponseExtended:
             graph_triples_used = len(graph_ctx.triples)
             if graph_ctx.narrative and not response.answer.startswith("I don't have"):
                 # Append graph context note to answer
-                response = response.model_copy(update={
-                    "answer": response.answer + f"\n\n---\n*Graph context: {graph_ctx.narrative[:500]}*"
-                })
+                response = response.model_copy(
+                    update={
+                        "answer": response.answer
+                        + f"\n\n---\n*Graph context: {graph_ctx.narrative[:500]}*"
+                    }
+                )
         except Exception as e:
             logger.warning("GraphRAG augmentation failed: %s", e)
 
     # Store in conversation memory
     if request.session_id:
-        from core.conversation import get_or_create_session, ConversationTurn
+        from core.conversation import ConversationTurn, get_or_create_session
+
         session = get_or_create_session(request.session_id)
-        session.add_turn(ConversationTurn(
-            question=request.question,
-            answer=response.answer,
-            sources=[s.source for s in response.sources],
-            collection=request.collection,
-            tokens_used=response.tokens_used,
-            latency_ms=response.latency_ms,
-        ))
+        session.add_turn(
+            ConversationTurn(
+                question=request.question,
+                answer=response.answer,
+                sources=[s.source for s in response.sources],
+                collection=request.collection,
+                tokens_used=response.tokens_used,
+                latency_ms=response.latency_ms,
+            )
+        )
 
     # Prometheus metrics
     avg_sim = sum(s.similarity_score for s in response.sources) / max(len(response.sources), 1)
-    record_query(len(response.sources), avg_sim, response.tokens_used, settings.llm_backend.value, response.model_used, response.cache_hit)
-    log_query_event(request.question, request.collection, len(response.sources), response.tokens_used, response.latency_ms, response.cache_hit, settings.llm_backend.value)
+    record_query(
+        len(response.sources),
+        avg_sim,
+        response.tokens_used,
+        settings.llm_backend.value,
+        response.model_used,
+        response.cache_hit,
+    )
+    log_query_event(
+        request.question,
+        request.collection,
+        len(response.sources),
+        response.tokens_used,
+        response.latency_ms,
+        response.cache_hit,
+        settings.llm_backend.value,
+    )
 
     return QueryResponseExtended(
         **response.model_dump(),
@@ -359,9 +399,10 @@ async def query_stream(request: QueryRequest) -> StreamingResponse:
         const es = new EventSource('/query/stream', {method: 'POST', body: JSON.stringify(req)})
         es.onmessage = (e) => { if (e.data !== '[DONE]') appendToken(JSON.parse(e.data).token) }
     """
-    from core.retrieval import retrieve
-    from core.generation import get_backend, SYSTEM_PROMPT, build_user_prompt, extract_sources
     import json as _json
+
+    from core.generation import SYSTEM_PROMPT, build_user_prompt, extract_sources, get_backend
+    from core.retrieval import retrieve
 
     async def event_stream() -> AsyncGenerator[str, None]:
         try:
@@ -372,11 +413,13 @@ async def query_stream(request: QueryRequest) -> StreamingResponse:
 
             # Send retrieval metadata first
             sources = extract_sources(context)
-            meta_event = _json.dumps({
-                "event": "metadata",
-                "sources": [s.model_dump() for s in sources],
-                "chunks_retrieved": len(context.results),
-            })
+            meta_event = _json.dumps(
+                {
+                    "event": "metadata",
+                    "sources": [s.model_dump() for s in sources],
+                    "chunks_retrieved": len(context.results),
+                }
+            )
             yield f"data: {meta_event}\n\n"
 
             user_prompt = build_user_prompt(context)
@@ -384,6 +427,7 @@ async def query_stream(request: QueryRequest) -> StreamingResponse:
             # Stream from Ollama
             if settings.llm_backend.value == "ollama":
                 import requests as _req
+
                 payload = {
                     "model": settings.ollama_model,
                     "messages": [
@@ -393,7 +437,9 @@ async def query_stream(request: QueryRequest) -> StreamingResponse:
                     "stream": True,
                     "options": {"temperature": settings.temperature},
                 }
-                with _req.post(f"{settings.ollama_base_url}/api/chat", json=payload, stream=True, timeout=120) as resp:
+                with _req.post(
+                    f"{settings.ollama_base_url}/api/chat", json=payload, stream=True, timeout=120
+                ) as resp:
                     resp.raise_for_status()
                     for line in resp.iter_lines():
                         if line:
@@ -407,6 +453,7 @@ async def query_stream(request: QueryRequest) -> StreamingResponse:
             # Stream from Claude
             elif settings.llm_backend.value == "claude":
                 import anthropic
+
                 client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
                 with client.messages.stream(
                     model=settings.claude_model,
@@ -421,6 +468,7 @@ async def query_stream(request: QueryRequest) -> StreamingResponse:
             else:
                 # OpenAI streaming
                 from openai import OpenAI
+
                 client = OpenAI(api_key=settings.openai_api_key)
                 stream = client.chat.completions.create(
                     model=settings.openai_model,
@@ -442,6 +490,7 @@ async def query_stream(request: QueryRequest) -> StreamingResponse:
 
         except Exception as e:
             import json as _j
+
             yield f"data: {_j.dumps({'error': str(e)})}\n\n"
             yield "data: [DONE]\n\n"
 
@@ -483,10 +532,9 @@ async def chat(session_id: str, request: ChatRequest) -> ChatResponse:
     Automatically resolves references like "it", "that document", "the above".
     Compresses history when it grows too long to stay within context limits.
     """
-    from core.conversation import get_or_create_session, ConversationTurn
+    from core.conversation import ConversationTurn, get_or_create_session
     from core.generation import answer_question, get_backend
     from models import QueryMode
-    import time
 
     session = get_or_create_session(session_id)
     backend = get_backend()
@@ -507,14 +555,16 @@ async def chat(session_id: str, request: ChatRequest) -> ChatResponse:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
     # Store in session
-    session.add_turn(ConversationTurn(
-        question=request.question,
-        answer=response.answer,
-        sources=[s.source for s in response.sources],
-        collection=request.collection,
-        tokens_used=response.tokens_used,
-        latency_ms=response.latency_ms,
-    ))
+    session.add_turn(
+        ConversationTurn(
+            question=request.question,
+            answer=response.answer,
+            sources=[s.source for s in response.sources],
+            collection=request.collection,
+            tokens_used=response.tokens_used,
+            latency_ms=response.latency_ms,
+        )
+    )
 
     # Auto-compress if needed
     if len(session.turns) > session.summarize_after:
@@ -538,6 +588,7 @@ async def chat(session_id: str, request: ChatRequest) -> ChatResponse:
 async def get_chat_history(session_id: str) -> dict:
     """Get the full conversation history for a session."""
     from core.conversation import get_or_create_session
+
     session = get_or_create_session(session_id)
     return session.to_dict()
 
@@ -546,6 +597,7 @@ async def get_chat_history(session_id: str) -> dict:
 async def clear_chat(session_id: str) -> dict:
     """Clear a conversation session's history."""
     from core.conversation import delete_session
+
     deleted = delete_session(session_id)
     return {"session_id": session_id, "cleared": deleted}
 
@@ -556,24 +608,33 @@ async def clear_chat(session_id: str) -> dict:
 @app.get("/collections", response_model=CollectionListResponse, tags=["Collections"])
 async def list_collections() -> CollectionListResponse:
     from core.ingestion import list_collections as _list
+
     try:
         raw = _list()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
-    collections = [CollectionInfo(name=c["name"], document_count=c["document_count"], embedding_model=c["embedding_model"]) for c in raw]
+    collections = [
+        CollectionInfo(
+            name=c["name"], document_count=c["document_count"], embedding_model=c["embedding_model"]
+        )
+        for c in raw
+    ]
     return CollectionListResponse(collections=collections, total=len(collections))
 
 
 @app.delete("/collection/{name}", response_model=DeleteCollectionResponse, tags=["Collections"])
-async def delete_collection(name: str = Path(..., min_length=1)) -> DeleteCollectionResponse:
+async def delete_collection(name: str = FastAPIPath(..., min_length=1)) -> DeleteCollectionResponse:
     from core.ingestion import delete_collection as _delete
+
     try:
         deleted = _delete(name)
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Collection '{name}' not found.")
-    return DeleteCollectionResponse(name=name, deleted=True, message=f"Collection '{name}' deleted.")
+    return DeleteCollectionResponse(
+        name=name, deleted=True, message=f"Collection '{name}' deleted."
+    )
 
 
 # ── Knowledge Graph ───────────────────────────────────────────────────────────
@@ -583,6 +644,7 @@ async def delete_collection(name: str = Path(..., min_length=1)) -> DeleteCollec
 async def graph_stats() -> dict:
     """Return knowledge graph statistics."""
     from core.graph_rag import get_knowledge_graph
+
     graph = get_knowledge_graph()
     return graph.stats()
 
@@ -591,6 +653,7 @@ async def graph_stats() -> dict:
 async def graph_entity(entity_name: str) -> dict:
     """Get all relationships for a specific entity from the knowledge graph."""
     from core.graph_rag import get_knowledge_graph
+
     graph = get_knowledge_graph()
     return graph.get_entity_summary(entity_name)
 
@@ -607,7 +670,7 @@ class RouteRequest(BaseModel):
 async def route_query(request: RouteRequest) -> dict:
     """Auto-select the best collection(s) for a query using embedding similarity."""
     from core.router import get_router
-    from core.generation import get_backend
+
     router = get_router()
     router.auto_register()
     collections = router.route(request.question, top_n=request.top_n)
@@ -627,13 +690,20 @@ class CacheStats(BaseModel):
 @app.get("/cache/stats", response_model=CacheStats, tags=["System"])
 async def cache_stats() -> CacheStats:
     from core.retrieval import get_cache
+
     cache = get_cache()
-    return CacheStats(enabled=settings.enable_cache, size=len(cache) if cache else 0, max_size=settings.cache_max_size, threshold=settings.cache_similarity_threshold)
+    return CacheStats(
+        enabled=settings.enable_cache,
+        size=len(cache) if cache else 0,
+        max_size=settings.cache_max_size,
+        threshold=settings.cache_similarity_threshold,
+    )
 
 
 @app.delete("/cache", tags=["System"])
 async def clear_cache() -> dict:
     from core.retrieval import get_cache
+
     cache = get_cache()
     if cache:
         size = len(cache)
@@ -650,7 +720,9 @@ class MultimodalIngestRequest(BaseModel):
     collection: str = Field(default="default")
     extract_tables: bool = Field(default=True, description="Extract and store tables as markdown")
     extract_figures: bool = Field(default=True, description="Extract embedded images")
-    describe_figures: bool = Field(default=True, description="Use Claude vision to describe figures")
+    describe_figures: bool = Field(
+        default=True, description="Use Claude vision to describe figures"
+    )
 
 
 class MultimodalIngestResponse(BaseModel):
@@ -690,7 +762,10 @@ async def ingest_multimodal(request: MultimodalIngestRequest) -> MultimodalInges
 
 class RaptorIngestRequest(BaseModel):
     collection: str = Field(..., description="Source collection to build RAPTOR tree from")
-    output_collection: str | None = Field(default=None, description="Target collection for summaries (defaults to <collection>_raptor)")
+    output_collection: str | None = Field(
+        default=None,
+        description="Target collection for summaries (defaults to <collection>_raptor)",
+    )
     max_levels: int = Field(default=3, ge=1, le=5)
     cluster_size: int = Field(default=10, ge=3, le=50)
 
@@ -712,8 +787,8 @@ async def raptor_ingest(request: RaptorIngestRequest) -> RaptorIngestResponse:
     then recursively builds higher-level summaries. Enables multi-granularity
     retrieval: specific facts, section summaries, and document-level overviews.
     """
-    from core.raptor import build_raptor_tree, ingest_raptor_tree
     from core.generation import get_backend
+    from core.raptor import build_raptor_tree, ingest_raptor_tree
 
     backend = get_backend()
     out_col = request.output_collection or f"{request.collection}_raptor"
@@ -773,7 +848,7 @@ async def query_adaptive(request: AdaptiveQueryRequest) -> AdaptiveQueryResponse
     from core.adaptive_rag import adaptive_answer
     from core.generation import get_backend
     from core.retrieval import retrieve
-    from models import QueryRequest, QueryMode
+    from models import QueryMode, QueryRequest
 
     backend = get_backend()
 
@@ -820,10 +895,14 @@ class FeedbackRequest(BaseModel):
     collection: str = Field(default="default")
     feedback_type: str = Field(
         ...,
-        description="thumbs_up | thumbs_down | correction | source_irrelevant | source_helpful | incomplete"
+        description="thumbs_up | thumbs_down | correction | source_irrelevant | source_helpful | incomplete",
     )
-    correction: str | None = Field(default=None, description="Correct answer (for correction feedback)")
-    source_feedback: str | None = Field(default=None, description="Specific source file (for source feedback)")
+    correction: str | None = Field(
+        default=None, description="Correct answer (for correction feedback)"
+    )
+    source_feedback: str | None = Field(
+        default=None, description="Specific source file (for source feedback)"
+    )
     rating: int | None = Field(default=None, ge=1, le=5, description="Optional 1-5 star rating")
     sources_used: list[str] = Field(default_factory=list)
     session_id: str | None = None
@@ -844,12 +923,14 @@ async def record_feedback(request: FeedbackRequest) -> FeedbackResponse:
     - Embedding fine-tuning via contrastive learning
     - Retrieval reranking bias (boost good sources, penalize bad ones)
     """
-    from core.feedback import get_feedback_store, FeedbackEntry, FeedbackType
+    from core.feedback import FeedbackEntry, FeedbackType, get_feedback_store
 
     try:
         ft = FeedbackType(request.feedback_type)
-    except ValueError:
-        raise HTTPException(status_code=422, detail=f"Invalid feedback_type: {request.feedback_type}")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail=f"Invalid feedback_type: {request.feedback_type}"
+        ) from exc
 
     store = get_feedback_store()
     entry = FeedbackEntry(
@@ -874,6 +955,7 @@ async def feedback_summary(collection: str | None = None) -> dict:
     best and worst sources.
     """
     from core.feedback import get_feedback_store
+
     store = get_feedback_store()
     summary = store.get_summary(collection)
     return summary.model_dump()
@@ -882,8 +964,10 @@ async def feedback_summary(collection: str | None = None) -> dict:
 @app.get("/feedback/export", tags=["Feedback"])
 async def feedback_export(collection: str | None = None) -> dict:
     """Export all feedback entries as a list (for offline analysis or fine-tuning)."""
+    import json as _json
+    import tempfile
+
     from core.feedback import get_feedback_store
-    import tempfile, json as _json
 
     store = get_feedback_store()
     records = []
@@ -907,6 +991,7 @@ async def feedback_boost_factors(collection: str = "default") -> dict:
     Sources > 1.0 are boosted (high thumbs-up). Sources < 1.0 are penalized.
     """
     from core.feedback import get_feedback_store, get_source_boost_factors
+
     store = get_feedback_store()
     factors = get_source_boost_factors(collection, store)
     return {"collection": collection, "boost_factors": factors}
@@ -1002,8 +1087,8 @@ async def query_agent(request: AgentRequest) -> AgentResponse:
     The agent chains tools until it has a complete answer. Requires ANTHROPIC_API_KEY.
     """
     from core.agent import run_agent
-    from core.retrieval import retrieve
     from core.generation import get_backend
+    from core.retrieval import retrieve
 
     backend = get_backend()
 
@@ -1022,7 +1107,15 @@ async def query_agent(request: AgentRequest) -> AgentResponse:
 
     return AgentResponse(
         answer=result.answer,
-        tool_calls=[{"tool": tc.tool_name, "input": tc.tool_input, "result_preview": tc.result[:200], "latency_ms": tc.latency_ms} for tc in result.tool_calls],
+        tool_calls=[
+            {
+                "tool": tc.tool_name,
+                "input": tc.tool_input,
+                "result_preview": tc.result[:200],
+                "latency_ms": tc.latency_ms,
+            }
+            for tc in result.tool_calls
+        ],
         total_tokens=result.total_tokens,
         latency_ms=result.latency_ms,
         iterations=result.iterations,
@@ -1075,7 +1168,9 @@ async def query_structured(request: StructuredQueryRequest) -> dict:
 
 class SQLQueryRequest(BaseModel):
     question: str = Field(..., description="Natural language question")
-    database: str | None = Field(default=None, description="DB URL or path (uses SQL_DATABASE_URL from config if omitted)")
+    database: str | None = Field(
+        default=None, description="DB URL or path (uses SQL_DATABASE_URL from config if omitted)"
+    )
 
 
 class SQLQueryResponse(BaseModel):
@@ -1090,18 +1185,22 @@ async def sql_query(request: SQLQueryRequest) -> SQLQueryResponse:
     Text-to-SQL: generate and execute a SQL query from natural language.
     Combines with vector retrieval for hybrid structured+unstructured answers.
     """
-    from core.sql_retrieval import query_natural_language, get_db_url
+    from core.sql_retrieval import get_db_url, query_natural_language
+
     try:
         result = query_natural_language(request.question, request.database)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
-    return SQLQueryResponse(question=request.question, result=result, database=get_db_url(request.database))
+    return SQLQueryResponse(
+        question=request.question, result=result, database=get_db_url(request.database)
+    )
 
 
 @app.get("/sql/schema", tags=["SQL"])
 async def sql_schema(database: str | None = None) -> dict:
     """Return the schema of the configured SQL database."""
-    from core.sql_retrieval import get_schema, get_db_url
+    from core.sql_retrieval import get_db_url, get_schema
+
     return {"schema": get_schema(database), "database": get_db_url(database)}
 
 
@@ -1109,8 +1208,13 @@ async def sql_schema(database: str | None = None) -> dict:
 async def sql_setup_sample() -> dict:
     """Create a sample SQLite database with products/customers/orders for demos."""
     from core.sql_retrieval import create_sample_db
+
     path = create_sample_db()
-    return {"message": "Sample database created.", "path": str(path), "hint": f"Set SQL_DATABASE_URL=sqlite:///{path} in .env"}
+    return {
+        "message": "Sample database created.",
+        "path": str(path),
+        "hint": f"Set SQL_DATABASE_URL=sqlite:///{path} in .env",
+    }
 
 
 # ── Security ──────────────────────────────────────────────────────────────────
@@ -1120,6 +1224,7 @@ async def sql_setup_sample() -> dict:
 async def security_audit(days: int = 7) -> dict:
     """Return security audit summary: PII rates, injection attempts, sensitive queries."""
     from core.security import get_audit_summary
+
     return get_audit_summary(days)
 
 
@@ -1131,7 +1236,8 @@ class ScanRequest(BaseModel):
 @app.post("/security/scan", tags=["Security"])
 async def security_scan(request: ScanRequest) -> dict:
     """Scan text for PII patterns and prompt injection attempts."""
-    from core.security import detect_pii, detect_injection, redact_pii
+    from core.security import detect_injection, detect_pii, redact_pii
+
     pii = redact_pii(request.text) if request.redact else detect_pii(request.text)
     inj = detect_injection(request.text)
     return {
@@ -1155,14 +1261,18 @@ async def graph_communities(summarize: bool = False) -> dict:
     Optionally generate LLM summaries for each community (Microsoft GraphRAG pattern).
     """
     from core.graph_rag import get_knowledge_graph
+
     graph = get_knowledge_graph()
     communities = graph.detect_communities()
     result = {
         "community_count": len(communities),
-        "communities": {str(k): v[:10] for k, v in communities.items()},  # top 10 entities per community
+        "communities": {
+            str(k): v[:10] for k, v in communities.items()
+        },  # top 10 entities per community
     }
     if summarize:
         from core.generation import get_backend
+
         backend = get_backend()
         summaries = graph.build_community_summaries(backend.complete_raw)
         result["summaries"] = {str(k): v for k, v in summaries.items()}
@@ -1180,13 +1290,20 @@ async def graph_global_query(request: GlobalQueryRequest) -> dict:
     Answer a global question using GraphRAG community summaries.
     Better than entity lookup for thematic questions like 'What are the main topics?'
     """
-    from core.graph_rag import get_knowledge_graph
     from core.generation import get_backend
+    from core.graph_rag import get_knowledge_graph
+
     graph = get_knowledge_graph()
     backend = get_backend()
     summaries = graph.build_community_summaries(backend.complete_raw)
-    answer = graph.global_query(request.question, summaries, backend.complete_raw, top_communities=request.top_communities)
-    return {"question": request.question, "answer": answer, "communities_used": min(request.top_communities, len(summaries))}
+    answer = graph.global_query(
+        request.question, summaries, backend.complete_raw, top_communities=request.top_communities
+    )
+    return {
+        "question": request.question,
+        "answer": answer,
+        "communities_used": min(request.top_communities, len(summaries)),
+    }
 
 
 # ── Observability ─────────────────────────────────────────────────────────────
@@ -1196,6 +1313,7 @@ async def graph_global_query(request: GlobalQueryRequest) -> dict:
 async def observability_status() -> dict:
     """Check if Langfuse tracing is active."""
     from core.observability import is_enabled
+
     return {"langfuse_enabled": is_enabled()}
 
 
@@ -1203,6 +1321,7 @@ async def observability_status() -> dict:
 async def score_trace_endpoint(trace_id: str, score: float, name: str = "user_feedback") -> dict:
     """Attach a user feedback score to a Langfuse trace (1.0=thumbs up, 0.0=thumbs down)."""
     from core.observability import score_trace
+
     score_trace(trace_id, score, name)
     return {"trace_id": trace_id, "score": score, "name": name}
 
@@ -1211,10 +1330,14 @@ async def score_trace_endpoint(trace_id: str, score: float, name: str = "user_fe
 
 
 class CoTRequest(BaseModel):
-    question: str = Field(..., min_length=1, description="Question to answer with chain-of-thought reasoning")
+    question: str = Field(
+        ..., min_length=1, description="Question to answer with chain-of-thought reasoning"
+    )
     collection: str = Field(default="default")
     top_k: int = Field(default=6, ge=1, le=30)
-    max_steps: int = Field(default=4, ge=1, le=8, description="Max reasoning steps to decompose into")
+    max_steps: int = Field(
+        default=4, ge=1, le=8, description="Max reasoning steps to decompose into"
+    )
     top_k_per_step: int = Field(default=3, ge=1, le=10, description="Chunks to retrieve per step")
 
 
@@ -1253,8 +1376,8 @@ async def query_cot(request: CoTRequest) -> CoTResponse:
     Returns both the answer and the step-by-step reasoning trace.
     """
     from core.cot_rag import run_cot_rag
-    from core.retrieval import retrieve
     from core.generation import get_backend
+    from core.retrieval import retrieve
 
     backend = get_backend()
 
@@ -1338,9 +1461,9 @@ async def query_ttrag(request: TTRAGRequest) -> TTRAGResponse:
     queries with ambiguous terminology, and cases where Sufficient Context
     would otherwise abstain.
     """
-    from core.ttrag import run_ttrag
+    from core.generation import SYSTEM_PROMPT, build_user_prompt, get_backend
     from core.retrieval import retrieve
-    from core.generation import get_backend, build_user_prompt, SYSTEM_PROMPT
+    from core.ttrag import run_ttrag
 
     backend = get_backend()
 
@@ -1425,9 +1548,9 @@ async def query_speculative(request: SpeculativeRAGRequest) -> SpeculativeRAGRes
     with LLM self-rating, and returns the highest-confidence draft.
     Achieves ~51% latency reduction vs. full-context generation.
     """
-    from core.speculative_rag import run_speculative_rag
-    from core.retrieval import retrieve
     from core.generation import get_backend
+    from core.retrieval import retrieve
+    from core.speculative_rag import run_speculative_rag
 
     backend = get_backend()
 
@@ -1507,8 +1630,8 @@ async def query_arag(request: ARAGRequest) -> ARAGResponse:
     RAG pattern — treats retrieval as a decision, not a fixed pipeline.
     """
     from core.arag import run_arag
-    from core.retrieval import retrieve
     from core.generation import get_backend
+    from core.retrieval import retrieve
 
     backend = get_backend()
 
@@ -1582,34 +1705,34 @@ async def lightrag_query(request: LightRAGRequest) -> LightRAGResponse:
 
     Requires a knowledge graph built via POST /ingest with extract_graph=true.
     """
-    from core.light_rag import get_light_rag
     from core.generation import get_backend
+    from core.light_rag import get_light_rag
 
     lr = get_light_rag()
     backend = get_backend()
 
     try:
         if request.level == "low":
-            chunks   = lr.low_level_retrieve(request.question)
+            chunks = lr.low_level_retrieve(request.question)
             entities = lr._match_entities(request.question)
             comms: list[str] = []
             resolved = "low"
         elif request.level == "high":
-            chunks   = lr.high_level_retrieve(request.question)
+            chunks = lr.high_level_retrieve(request.question)
             entities = []
-            comms    = [f"community_{i}" for i in range(len(chunks))]
+            comms = [f"community_{i}" for i in range(len(chunks))]
             resolved = "high"
         elif request.level == "combined":
-            result   = lr.combined_retrieve(request.question)
-            chunks   = result.context_chunks
+            result = lr.combined_retrieve(request.question)
+            chunks = result.context_chunks
             entities = result.entities_used
-            comms    = result.communities_used
+            comms = result.communities_used
             resolved = "combined"
         else:  # auto
-            result   = lr.auto_retrieve(request.question, llm_fn=backend.complete_raw)
-            chunks   = result.context_chunks
+            result = lr.auto_retrieve(request.question, llm_fn=backend.complete_raw)
+            chunks = result.context_chunks
             entities = result.entities_used
-            comms    = result.communities_used
+            comms = result.communities_used
             resolved = result.resolved_level
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
@@ -1630,6 +1753,7 @@ async def lightrag_query(request: LightRAGRequest) -> LightRAGResponse:
 async def lightrag_stats() -> dict:
     """LightRAG graph and index statistics."""
     from core.light_rag import get_light_rag
+
     return get_light_rag().stats()
 
 
@@ -1670,8 +1794,8 @@ async def check_context_sufficiency(request: SufficiencyRequest) -> SufficiencyR
     Use this to build confidence-gated UIs, route low-confidence queries
     to escalation paths, or implement cost controls.
     """
-    from core.retrieval import retrieve
     from core.generation import get_backend, make_crag_evaluator
+    from core.retrieval import retrieve
     from core.sufficient_context import check_sufficiency
     from models import QueryMode
 
@@ -1685,7 +1809,7 @@ async def check_context_sufficiency(request: SufficiencyRequest) -> SufficiencyR
     try:
         evaluate_fn = make_crag_evaluator(backend) if settings.use_hybrid_search else None
         context = retrieve(req, generate_fn=backend.complete_raw, evaluate_fn=evaluate_fn)
-        result  = check_sufficiency(
+        result = check_sufficiency(
             question=request.question,
             context=context,
             llm_fn=backend.complete_raw if request.enable_self_rating else None,
@@ -1717,15 +1841,17 @@ async def debug_token_budget(question: str, collection: str = "default", top_k: 
     Returns how many chunks were kept/dropped, token savings percentage,
     and estimated token counts before/after optimization.
     """
+    from core.generation import SYSTEM_PROMPT, get_backend
     from core.retrieval import retrieve
-    from core.generation import get_backend, SYSTEM_PROMPT
-    from core.token_budget import optimize_context, estimate_tokens
+    from core.token_budget import estimate_tokens, optimize_context
     from models import QueryMode
 
     backend = get_backend()
     req = QueryRequest(
-        question=question, collection=collection,
-        top_k=top_k, mode=QueryMode.HYBRID,
+        question=question,
+        collection=collection,
+        top_k=top_k,
+        mode=QueryMode.HYBRID,
     )
     context = retrieve(req, generate_fn=backend.complete_raw)
 
@@ -1734,16 +1860,18 @@ async def debug_token_budget(question: str, collection: str = "default", top_k: 
         context=context,
         question=question,
         system_prompt=SYSTEM_PROMPT,
-        model_name=settings.claude_model if settings.llm_backend.value == "claude" else settings.ollama_model,
+        model_name=settings.claude_model
+        if settings.llm_backend.value == "claude"
+        else settings.ollama_model,
     )
     return {
-        "question":         question,
-        "chunks_before":    len(context.results),
-        "chunks_after":     budget_info.included,
-        "chunks_dropped":   budget_info.excluded,
-        "tokens_before":    before_tokens,
-        "tokens_after":     budget_info.estimated_tokens,
-        "savings_pct":      budget_info.savings_pct,
-        "budget_tokens":    budget_info.budget_tokens,
-        "truncated":        budget_info.truncated,
+        "question": question,
+        "chunks_before": len(context.results),
+        "chunks_after": budget_info.included,
+        "chunks_dropped": budget_info.excluded,
+        "tokens_before": before_tokens,
+        "tokens_after": budget_info.estimated_tokens,
+        "savings_pct": budget_info.savings_pct,
+        "budget_tokens": budget_info.budget_tokens,
+        "truncated": budget_info.truncated,
     }

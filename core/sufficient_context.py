@@ -33,8 +33,8 @@ Usage:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
 
 import numpy as np
 
@@ -45,11 +45,11 @@ logger = logging.getLogger(__name__)
 
 # ── Default thresholds ────────────────────────────────────────────────────────
 
-DEFAULT_SUFFICIENCY_THRESHOLD = 0.45   # below this → abstain
-DEFAULT_DENSITY_WEIGHT        = 0.35
-DEFAULT_COVERAGE_WEIGHT       = 0.25
-DEFAULT_CRAG_WEIGHT           = 0.25
-DEFAULT_SELF_RATING_WEIGHT    = 0.15
+DEFAULT_SUFFICIENCY_THRESHOLD = 0.45  # below this → abstain
+DEFAULT_DENSITY_WEIGHT = 0.35
+DEFAULT_COVERAGE_WEIGHT = 0.25
+DEFAULT_CRAG_WEIGHT = 0.25
+DEFAULT_SELF_RATING_WEIGHT = 0.15
 
 
 # ── Result model ──────────────────────────────────────────────────────────────
@@ -198,8 +198,8 @@ class SufficientContextChecker:
             )
 
         # ── Component scores ──────────────────────────────────────────────────
-        density   = self._density(results)
-        coverage  = self._coverage(results)
+        density = self._density(results)
+        coverage = self._coverage(results)
         self_rating: float | None = None
 
         if enable_self_rating and llm_fn:
@@ -213,18 +213,15 @@ class SufficientContextChecker:
         # ── Weighted ensemble ─────────────────────────────────────────────────
         total_weight = self.density_weight + self.coverage_weight
 
-        weighted_sum = (
-            density  * self.density_weight +
-            coverage * self.coverage_weight
-        )
+        weighted_sum = density * self.density_weight + coverage * self.coverage_weight
 
         if crag_score is not None:
-            weighted_sum  += crag_score * self.crag_weight
-            total_weight  += self.crag_weight
+            weighted_sum += crag_score * self.crag_weight
+            total_weight += self.crag_weight
 
         if self_rating is not None:
-            weighted_sum  += self_rating * self.self_rating_weight
-            total_weight  += self.self_rating_weight
+            weighted_sum += self_rating * self.self_rating_weight
+            total_weight += self.self_rating_weight
 
         overall = weighted_sum / total_weight if total_weight > 0 else 0.0
         overall = max(0.0, min(1.0, overall))
@@ -256,7 +253,9 @@ class SufficientContextChecker:
 
         logger.info(
             "Sufficiency: overall=%.2f density=%.2f coverage=%.2f crag=%s → %s",
-            overall, density, coverage,
+            overall,
+            density,
+            coverage,
             f"{crag_score:.2f}" if crag_score is not None else "n/a",
             recommendation,
         )
@@ -272,8 +271,8 @@ class SufficientContextChecker:
             recommendation=recommendation,
             explanation=explanation,
             component_scores={
-                "density":     round(density, 4),
-                "coverage":    round(coverage, 4),
+                "density": round(density, 4),
+                "coverage": round(coverage, 4),
                 **({"crag": round(crag_score, 4)} if crag_score is not None else {}),
                 **({"self_rating": round(self_rating, 4)} if self_rating is not None else {}),
             },

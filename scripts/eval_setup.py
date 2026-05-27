@@ -9,7 +9,6 @@ Run before scripts/benchmark_suite.py in CI.
 from __future__ import annotations
 
 import logging
-import os
 import sys
 import tempfile
 from pathlib import Path
@@ -168,6 +167,7 @@ def setup_eval_corpus() -> None:
 def save_qa_pairs(output_path: str = "eval_qa_pairs.json") -> None:
     """Save QA pairs to JSON for the benchmark runner."""
     import json
+
     with open(output_path, "w") as f:
         json.dump(QA_PAIRS, f, indent=2)
     print(f"Saved {len(QA_PAIRS)} QA pairs to {output_path}")

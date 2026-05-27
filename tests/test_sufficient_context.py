@@ -6,9 +6,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-import pytest
-
-from models import RetrievalContext, RetrievalResult, QueryMode
+from models import QueryMode, RetrievalContext, RetrievalResult
 
 
 def _make_result(sim: float, text: str = "test chunk") -> RetrievalResult:
@@ -31,6 +29,7 @@ def _make_context(results: list[RetrievalResult]) -> RetrievalContext:
 class TestSufficientContextChecker:
     def test_empty_context_is_not_sufficient(self) -> None:
         from core.sufficient_context import SufficientContextChecker
+
         checker = SufficientContextChecker()
         ctx = _make_context([])
         result = checker.score("what is X?", ctx)
@@ -40,12 +39,15 @@ class TestSufficientContextChecker:
 
     def test_high_similarity_context_is_sufficient(self) -> None:
         from core.sufficient_context import SufficientContextChecker
+
         checker = SufficientContextChecker(sufficiency_threshold=0.4)
-        ctx = _make_context([
-            _make_result(0.85, "very relevant chunk about X"),
-            _make_result(0.80, "another highly relevant chunk"),
-            _make_result(0.75, "also relevant to the question"),
-        ])
+        ctx = _make_context(
+            [
+                _make_result(0.85, "very relevant chunk about X"),
+                _make_result(0.80, "another highly relevant chunk"),
+                _make_result(0.75, "also relevant to the question"),
+            ]
+        )
         result = checker.score("what is X?", ctx)
         assert result.is_sufficient is True
         assert result.overall_score > 0.4
@@ -53,6 +55,7 @@ class TestSufficientContextChecker:
 
     def test_low_similarity_context_is_not_sufficient(self) -> None:
         from core.sufficient_context import SufficientContextChecker
+
         checker = SufficientContextChecker(sufficiency_threshold=0.6)
         ctx = _make_context([_make_result(0.1)])
         result = checker.score("what is X?", ctx)
@@ -60,6 +63,7 @@ class TestSufficientContextChecker:
 
     def test_density_score_is_mean_similarity(self) -> None:
         from core.sufficient_context import SufficientContextChecker
+
         checker = SufficientContextChecker()
         ctx = _make_context([_make_result(0.6), _make_result(0.8)])
         result = checker.score("test", ctx)
@@ -67,6 +71,7 @@ class TestSufficientContextChecker:
 
     def test_crag_score_included_in_ensemble(self) -> None:
         from core.sufficient_context import SufficientContextChecker
+
         checker = SufficientContextChecker(sufficiency_threshold=0.3)
         ctx = _make_context([_make_result(0.1)])  # low density
 
@@ -79,6 +84,7 @@ class TestSufficientContextChecker:
 
     def test_self_rating_called_when_enabled(self) -> None:
         from core.sufficient_context import SufficientContextChecker
+
         checker = SufficientContextChecker()
         ctx = _make_context([_make_result(0.7, "relevant content")])
 
@@ -90,6 +96,7 @@ class TestSufficientContextChecker:
 
     def test_self_rating_not_called_when_disabled(self) -> None:
         from core.sufficient_context import SufficientContextChecker
+
         checker = SufficientContextChecker()
         ctx = _make_context([_make_result(0.7)])
 
@@ -99,8 +106,9 @@ class TestSufficientContextChecker:
         mock_llm.assert_not_called()
 
     def test_recommendation_abstain_when_very_low(self) -> None:
-        from core.sufficient_context import SufficientContextChecker
         from config import settings
+        from core.sufficient_context import SufficientContextChecker
+
         # Save original
         original = settings.web_search_fallback
         settings.web_search_fallback = False
@@ -114,6 +122,7 @@ class TestSufficientContextChecker:
 
     def test_component_scores_present(self) -> None:
         from core.sufficient_context import SufficientContextChecker
+
         checker = SufficientContextChecker()
         ctx = _make_context([_make_result(0.7)])
         result = checker.score("test", ctx)
@@ -124,6 +133,7 @@ class TestSufficientContextChecker:
 class TestCheckSufficiencyConvenience:
     def test_module_function_works(self) -> None:
         from core.sufficient_context import check_sufficiency
+
         ctx = _make_context([_make_result(0.7)])
         result = check_sufficiency("test question", ctx)
         assert isinstance(result.overall_score, float)
@@ -132,7 +142,8 @@ class TestCheckSufficiencyConvenience:
 
 class TestAbstentionResponse:
     def test_abstention_response_contains_score(self) -> None:
-        from core.sufficient_context import abstention_response, SufficiencyResult
+        from core.sufficient_context import SufficiencyResult, abstention_response
+
         result = SufficiencyResult(
             is_sufficient=False,
             overall_score=0.2,

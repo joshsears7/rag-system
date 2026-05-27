@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Protocol
 
 import numpy as np
@@ -63,7 +63,7 @@ def _make_chunk(
             doc_type=doc_type,
             page_number=page_number,
             chunk_index=chunk_index,
-            timestamp_ingested=datetime.now(timezone.utc),
+            timestamp_ingested=datetime.now(UTC),
             word_count=len(words),
             char_count=len(text),
             content_hash=_sha256(text),
@@ -107,7 +107,9 @@ class RecursiveCharacterChunker:
             length_function=len,
             is_separator_regex=False,
         )
-        logger.debug("RecursiveCharacterChunker initialized (size=%d, overlap=%d)", chunk_size, chunk_overlap)
+        logger.debug(
+            "RecursiveCharacterChunker initialized (size=%d, overlap=%d)", chunk_size, chunk_overlap
+        )
 
     def chunk(
         self,
@@ -155,7 +157,7 @@ class SemanticChunker:
 
     def __init__(
         self,
-        embed_fn: "EmbedFn",  # type: ignore[name-defined]  # noqa: F821
+        embed_fn: EmbedFn,  # type: ignore[name-defined]  # noqa: F821
         max_chunk_size: int = 512,
         breakpoint_threshold: float = 0.8,
     ) -> None:
@@ -266,15 +268,16 @@ class HierarchicalChunker:
         all_chunks: list[DocumentChunk] = []
         child_idx = 0
 
-        for p_idx, parent_text in enumerate(parent_texts):
-            parent_hash = _sha256(parent_text)
+        for parent_text in parent_texts:
             child_texts = self.child_splitter.split_text(parent_text)
 
             for child_text in child_texts:
                 if not child_text.strip():
                     continue
                 title = section_title or _detect_section_title(child_text)
-                chunk = _make_chunk(child_text, source_file, child_idx, doc_type, page_number, title)
+                chunk = _make_chunk(
+                    child_text, source_file, child_idx, doc_type, page_number, title
+                )
                 # Store parent reference in the section_title field (prefixed) since
                 # ChunkMetadata is a closed Pydantic model. Parent hash is available
                 # downstream via the chunk_id prefix if needed.
@@ -293,7 +296,7 @@ def get_chunker(
     strategy: str = "recursive",
     chunk_size: int = 512,
     chunk_overlap: int = 64,
-    embed_fn: "EmbedFn | None" = None,  # type: ignore[name-defined]  # noqa: F821
+    embed_fn: EmbedFn | None = None,  # type: ignore[name-defined]  # noqa: F821
 ) -> RecursiveCharacterChunker | SemanticChunker | HierarchicalChunker:
     """
     Factory function to instantiate a chunker by strategy name.

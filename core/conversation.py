@@ -16,9 +16,9 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Callable
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ class ConversationTurn:
     question: str
     answer: str
     sources: list[str] = field(default_factory=list)
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
     collection: str = "default"
     tokens_used: int = 0
     latency_ms: float = 0.0
@@ -78,9 +78,7 @@ class ConversationMemory:
         to_compress = self.turns[: len(self.turns) - self.summarize_after]
         self.turns = self.turns[-self.summarize_after :]
 
-        history_text = "\n\n".join(
-            f"Q: {t.question}\nA: {t.answer[:300]}" for t in to_compress
-        )
+        history_text = "\n\n".join(f"Q: {t.question}\nA: {t.answer[:300]}" for t in to_compress)
         prompt = (
             "Summarize the following conversation history concisely (3-5 sentences). "
             "Preserve key facts, entities, and conclusions that may be relevant to future questions.\n\n"

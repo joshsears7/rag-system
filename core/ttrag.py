@@ -25,12 +25,11 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass, field
-from typing import Callable
+from collections.abc import Callable
+from dataclasses import dataclass
 
-from config import settings
+from core.sufficient_context import SufficiencyResult, SufficientContextChecker
 from models import QueryMode, QueryRequest, RetrievalContext, RetrievalResult
-from core.sufficient_context import SufficientContextChecker, SufficiencyResult
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +45,7 @@ class TTRAGIteration:
 
     iteration: int
     query_used: str
-    rewrite_reason: str        # why the previous query was rewritten
+    rewrite_reason: str  # why the previous query was rewritten
     retrieved: list[RetrievalResult]
     sufficiency: SufficiencyResult
     latency_ms: float
@@ -64,7 +63,7 @@ class TTRAGResult:
     unique_chunks_used: int
     tokens_used: int
     latency_ms: float
-    converged: bool            # True if sufficiency threshold was met
+    converged: bool  # True if sufficiency threshold was met
     final_sufficiency: float
 
     @property
@@ -106,9 +105,11 @@ def _rewrite_query(
     Ask the LLM to rewrite the query given what it found so far.
     Returns (new_query, rewrite_reason).
     """
-    snippet = " | ".join(
-        r.chunk_text[:200] for r in context.results[:3]
-    ) if context.results else "(nothing retrieved)"
+    snippet = (
+        " | ".join(r.chunk_text[:200] for r in context.results[:3])
+        if context.results
+        else "(nothing retrieved)"
+    )
 
     prompt = _REWRITE_PROMPT.format(
         question=question,
@@ -123,7 +124,9 @@ def _rewrite_query(
         # Fall back to original if LLM returns something obviously wrong
         if not new_query or len(new_query) > 300:
             new_query = question
-        reason = sufficiency.explanation or f"score {sufficiency.overall_score:.2f} < {threshold:.2f}"
+        reason = (
+            sufficiency.explanation or f"score {sufficiency.overall_score:.2f} < {threshold:.2f}"
+        )
     except Exception as e:
         logger.warning("TTRAG query rewrite failed: %s — using original", e)
         new_query = question
@@ -198,7 +201,7 @@ def run_ttrag(
         # Score sufficiency against accumulated context (not just this iteration)
         accumulated_ctx = RetrievalContext(
             query=question,
-            results=sorted(all_chunks, key=lambda r: r.similarity_score, reverse=True)[:top_k * 2],
+            results=sorted(all_chunks, key=lambda r: r.similarity_score, reverse=True)[: top_k * 2],
             query_mode=mode,
         )
         sufficiency = _checker.score(
@@ -207,22 +210,30 @@ def run_ttrag(
         )
 
         iter_ms = (time.perf_counter() - t_iter) * 1000
-        iterations.append(TTRAGIteration(
-            iteration=i,
-            query_used=current_query,
-            rewrite_reason=rewrite_reason,
-            retrieved=new_chunks,
-            sufficiency=sufficiency,
-            latency_ms=iter_ms,
-        ))
+        iterations.append(
+            TTRAGIteration(
+                iteration=i,
+                query_used=current_query,
+                rewrite_reason=rewrite_reason,
+                retrieved=new_chunks,
+                sufficiency=sufficiency,
+                latency_ms=iter_ms,
+            )
+        )
 
         logger.info(
             "TTRAG iter %d: query=%r chunks=%d new=%d sufficiency=%.2f",
-            i, current_query, len(all_chunks), len(new_chunks), sufficiency.overall_score,
+            i,
+            current_query,
+            len(all_chunks),
+            len(new_chunks),
+            sufficiency.overall_score,
         )
 
         if sufficiency.overall_score >= sufficiency_threshold:
-            logger.info("TTRAG converged at iteration %d (score=%.2f)", i, sufficiency.overall_score)
+            logger.info(
+                "TTRAG converged at iteration %d (score=%.2f)", i, sufficiency.overall_score
+            )
             break
 
         if i < max_iterations:
@@ -238,7 +249,7 @@ def run_ttrag(
     # Generate final answer from accumulated context
     final_ctx = RetrievalContext(
         query=question,
-        results=sorted(all_chunks, key=lambda r: r.similarity_score, reverse=True)[:top_k * 2],
+        results=sorted(all_chunks, key=lambda r: r.similarity_score, reverse=True)[: top_k * 2],
         query_mode=mode,
     )
 

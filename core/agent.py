@@ -26,12 +26,12 @@ Uses Claude's native tool_use API for clean structured tool dispatch.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from datetime import UTC
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +164,7 @@ TOOLS = [
 @dataclass
 class ToolCall:
     """A single tool invocation and its result."""
+
     tool_name: str
     tool_input: dict
     result: str
@@ -173,6 +174,7 @@ class ToolCall:
 @dataclass
 class AgentResult:
     """Final result from the agentic RAG pipeline."""
+
     answer: str
     tool_calls: list[ToolCall] = field(default_factory=list)
     total_tokens: int = 0
@@ -201,8 +203,6 @@ def _execute_tool(
     Returns:
         String result to pass back to the LLM
     """
-    start = time.perf_counter()
-
     try:
         if tool_name == "search_docs":
             return _tool_search_docs(
@@ -229,8 +229,9 @@ def _execute_tool(
             return _tool_calculate(tool_input.get("expression", ""))
 
         elif tool_name == "get_date":
-            from datetime import datetime, timezone
-            now = datetime.now(timezone.utc)
+            from datetime import datetime
+
+            now = datetime.now(UTC)
             return f"Current UTC date/time: {now.strftime('%Y-%m-%d %H:%M:%S UTC')}"
 
         elif tool_name == "summarize_collection":
@@ -253,26 +254,36 @@ def _tool_search_docs(
     """Execute document search."""
     if retrieve_fn:
         try:
-            from models import QueryRequest, QueryMode
-            request = QueryRequest(question=query, collection=collection, top_k=top_k, mode=QueryMode.HYBRID)
+            from models import QueryMode, QueryRequest
+
+            request = QueryRequest(
+                question=query, collection=collection, top_k=top_k, mode=QueryMode.HYBRID
+            )
             ctx = retrieve_fn(request)
             if not ctx.results:
                 return "No relevant documents found."
             parts = []
             for i, r in enumerate(ctx.results[:top_k], 1):
-                parts.append(f"[{i}] Source: {r.source} (score: {r.similarity_score:.3f})\n{r.chunk_text[:500]}")
+                parts.append(
+                    f"[{i}] Source: {r.source} (score: {r.similarity_score:.3f})\n{r.chunk_text[:500]}"
+                )
             return "\n\n---\n\n".join(parts)
         except Exception as e:
             return f"Document search failed: {e}"
 
     # Fallback: direct ChromaDB query
     try:
-        from core.ingestion import get_or_create_collection, embed_texts
+        from core.ingestion import embed_texts, get_or_create_collection
+
         col = get_or_create_collection(collection)
         if col.count() == 0:
             return "Collection is empty."
         emb = embed_texts([query])[0]
-        results = col.query(query_embeddings=[emb], n_results=min(top_k, col.count()), include=["documents", "metadatas"])
+        results = col.query(
+            query_embeddings=[emb],
+            n_results=min(top_k, col.count()),
+            include=["documents", "metadatas"],
+        )
         docs = results.get("documents", [[]])[0] or []
         metas = results.get("metadatas", [[]])[0] or []
         if not docs:
@@ -289,6 +300,7 @@ def _tool_search_docs(
 def _tool_search_web(query: str, max_results: int) -> str:
     """Execute web search."""
     from core.web_search import web_search
+
     results = web_search(query, max_results=max_results)
     if not results:
         return "Web search returned no results (check TAVILY_API_KEY or install duckduckgo-search)."
@@ -309,6 +321,7 @@ def _tool_query_sql(question: str, database: str | None, sql_fn: Callable | None
 
     try:
         from core.sql_retrieval import query_natural_language
+
         return query_natural_language(question, database)
     except Exception as e:
         return f"SQL retrieval failed: {e}"
@@ -318,7 +331,9 @@ def _tool_calculate(expression: str) -> str:
     """Safely evaluate a math expression."""
     # Whitelist safe names only
     safe_names = {k: getattr(math, k) for k in dir(math) if not k.startswith("_")}
-    safe_names.update({"abs": abs, "round": round, "int": int, "float": float, "min": min, "max": max})
+    safe_names.update(
+        {"abs": abs, "round": round, "int": int, "float": float, "min": min, "max": max}
+    )
     try:
         # Only allow simple expressions (no builtins that could be dangerous)
         result = eval(expression, {"__builtins__": {}}, safe_names)  # noqa: S307
@@ -331,6 +346,7 @@ def _tool_summarize_collection(collection: str) -> str:
     """Summarize what's in a collection."""
     try:
         from core.ingestion import list_collections
+
         cols = list_collections()
         for c in cols:
             if c["name"] == collection:
@@ -376,6 +392,7 @@ def run_agent(
     """
     try:
         import anthropic
+
         from config import settings
     except ImportError:
         return AgentResult(
@@ -478,19 +495,25 @@ def run_agent(
             )
             t_latency = (time.perf_counter() - t_start) * 1000
 
-            logger.info("Agent tool '%s' → %d chars in %.0fms", block.name, len(result_text), t_latency)
-            tool_calls.append(ToolCall(
-                tool_name=block.name,
-                tool_input=block.input,
-                result=result_text[:500],  # truncate for storage
-                latency_ms=t_latency,
-            ))
+            logger.info(
+                "Agent tool '%s' → %d chars in %.0fms", block.name, len(result_text), t_latency
+            )
+            tool_calls.append(
+                ToolCall(
+                    tool_name=block.name,
+                    tool_input=block.input,
+                    result=result_text[:500],  # truncate for storage
+                    latency_ms=t_latency,
+                )
+            )
 
-            tool_results.append({
-                "type": "tool_result",
-                "tool_use_id": block.id,
-                "content": result_text[:4000],  # cap at 4K per tool result
-            })
+            tool_results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": result_text[:4000],  # cap at 4K per tool result
+                }
+            )
 
         # Add tool results to conversation
         messages.append({"role": "user", "content": tool_results})
@@ -501,10 +524,19 @@ def run_agent(
         synthesis_response = client.messages.create(
             model=model_id,
             max_tokens=2048,
-            system=system_prompt + "\n\nYou have gathered enough information. Synthesize a final answer now.",
-            messages=messages + [{"role": "user", "content": "Please provide your final answer based on all the information gathered."}],
+            system=system_prompt
+            + "\n\nYou have gathered enough information. Synthesize a final answer now.",
+            messages=messages
+            + [
+                {
+                    "role": "user",
+                    "content": "Please provide your final answer based on all the information gathered.",
+                }
+            ],
         )
-        total_tokens += synthesis_response.usage.input_tokens + synthesis_response.usage.output_tokens
+        total_tokens += (
+            synthesis_response.usage.input_tokens + synthesis_response.usage.output_tokens
+        )
         answer_text = " ".join(b.text for b in synthesis_response.content if hasattr(b, "text"))
     except Exception:
         answer_text = "Agent reached maximum iterations without a complete answer."

@@ -12,13 +12,11 @@ Tests:
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
-import pytest
 
-from models import QueryMode, QueryRequest, RetrievalResult
-
+from models import RetrievalResult
 
 # ── RRF tests ─────────────────────────────────────────────────────────────────
 
@@ -79,10 +77,7 @@ class TestMMR:
     def test_mmr_returns_top_k(self) -> None:
         from core.retrieval import apply_mmr
 
-        results = [
-            self._make_result(f"chunk text {i}", 0.9 - i * 0.05)
-            for i in range(8)
-        ]
+        results = [self._make_result(f"chunk text {i}", 0.9 - i * 0.05) for i in range(8)]
         # Distinct embeddings
         embeddings = {r.chunk_text: np.random.rand(384).tolist() for r in results}
         query_emb = np.random.rand(384).tolist()
@@ -111,7 +106,9 @@ class TestMMR:
             r4.chunk_text: unique_emb2,
         }
 
-        selected = apply_mmr(np.ones(10).tolist(), [r1, r2, r3, r4], embeddings, top_k=2, lambda_mult=0.0)
+        selected = apply_mmr(
+            np.ones(10).tolist(), [r1, r2, r3, r4], embeddings, top_k=2, lambda_mult=0.0
+        )
         # With pure diversity, should not pick both identical docs
         selected_texts = [r.chunk_text for r in selected]
         assert not ("identical doc 1" in selected_texts and "identical doc 2" in selected_texts)
@@ -170,8 +167,9 @@ class TestBM25Index:
 # ── Semantic cache tests ──────────────────────────────────────────────────────
 
 
-def _make_query_response(question: str = "test?") -> "QueryResponse":
+def _make_query_response(question: str = "test?"):
     from models import QueryResponse
+
     return QueryResponse(
         question=question,
         answer="test answer",
@@ -244,7 +242,9 @@ class TestQueryTransformation:
     def test_multi_query_expansion(self) -> None:
         from core.retrieval import expand_query
 
-        mock_llm = MagicMock(return_value="What is AI?\nHow does AI work?\nDefine artificial intelligence")
+        mock_llm = MagicMock(
+            return_value="What is AI?\nHow does AI work?\nDefine artificial intelligence"
+        )
         queries = expand_query("Tell me about AI", generate_fn=mock_llm, n=3)
 
         assert len(queries) >= 2  # original + at least 1 expansion
@@ -253,8 +253,12 @@ class TestQueryTransformation:
     def test_hyde_generates_hypothesis(self) -> None:
         from core.retrieval import generate_hypothetical_document
 
-        mock_llm = MagicMock(return_value="Machine learning is a subset of AI that enables systems to learn.")
-        hypothesis = generate_hypothetical_document("What is machine learning?", generate_fn=mock_llm)
+        mock_llm = MagicMock(
+            return_value="Machine learning is a subset of AI that enables systems to learn."
+        )
+        hypothesis = generate_hypothetical_document(
+            "What is machine learning?", generate_fn=mock_llm
+        )
 
         assert isinstance(hypothesis, str)
         assert len(hypothesis) > 0

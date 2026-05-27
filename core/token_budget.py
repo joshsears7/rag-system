@@ -73,13 +73,14 @@ def estimate_prompt_tokens(
     Returns:
         Estimated total token count
     """
-    system_tokens   = estimate_tokens(system_prompt)
+    system_tokens = estimate_tokens(system_prompt)
     question_tokens = estimate_tokens(question)
-    chunk_tokens    = sum(estimate_tokens(c) for c in context_chunks)
+    chunk_tokens = sum(estimate_tokens(c) for c in context_chunks)
     return system_tokens + question_tokens + chunk_tokens + PROMPT_FRAME_OVERHEAD
 
 
 # ── Chunk-level sentence compression ─────────────────────────────────────────
+
 
 def compress_chunk(text: str, max_sentences: int = 6) -> str:
     """
@@ -107,8 +108,9 @@ def compress_chunk(text: str, max_sentences: int = 6) -> str:
         Compressed text (may be unchanged if short enough)
     """
     import re
+
     # Split on sentence boundaries
-    sentences = re.split(r'(?<=[.!?])\s+', text.strip())
+    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
     if len(sentences) <= max_sentences:
         return text
     return " ".join(sentences[:max_sentences]).strip()
@@ -120,13 +122,14 @@ def compress_chunk(text: str, max_sentences: int = 6) -> str:
 @dataclass
 class BudgetResult:
     """Output of apply_token_budget — trimmed context with diagnostics."""
-    results:          list[RetrievalResult]   # trimmed chunk list
-    included:         int                     # chunks included
-    excluded:         int                     # chunks dropped
-    estimated_tokens: int                     # final estimated token count
-    budget_tokens:    int                     # the token budget used
-    truncated:        bool                    # whether any chunks were dropped
-    savings_pct:      float                   # % tokens saved vs including all
+
+    results: list[RetrievalResult]  # trimmed chunk list
+    included: int  # chunks included
+    excluded: int  # chunks dropped
+    estimated_tokens: int  # final estimated token count
+    budget_tokens: int  # the token budget used
+    truncated: bool  # whether any chunks were dropped
+    savings_pct: float  # % tokens saved vs including all
 
 
 # ── Main budget function ──────────────────────────────────────────────────────
@@ -172,12 +175,10 @@ def apply_token_budget(
 
     # Overhead: system prompt + question
     overhead_tokens = (
-        estimate_tokens(system_prompt) +
-        estimate_tokens(question) +
-        PROMPT_FRAME_OVERHEAD
+        estimate_tokens(system_prompt) + estimate_tokens(question) + PROMPT_FRAME_OVERHEAD
     )
     remaining_budget = max(0, max_context_tokens - overhead_tokens)
-    original_total   = sum(estimate_tokens(r.chunk_text) for r in sorted_results)
+    original_total = sum(estimate_tokens(r.chunk_text) for r in sorted_results)
 
     included: list[RetrievalResult] = []
     tokens_used = 0
@@ -196,7 +197,10 @@ def apply_token_budget(
         if tokens_used + chunk_tokens > remaining_budget:
             logger.debug(
                 "Token budget: dropping chunk from '%s' (would add %d tokens, %d/%d used)",
-                result.source, chunk_tokens, tokens_used, remaining_budget,
+                result.source,
+                chunk_tokens,
+                tokens_used,
+                remaining_budget,
             )
             continue  # skip — don't truncate mid-chunk
 
@@ -209,7 +213,11 @@ def apply_token_budget(
     if excluded > 0:
         logger.info(
             "Token budget: kept %d/%d chunks (%.0f%% savings, %d tokens → %d)",
-            len(included), len(sorted_results), savings_pct, original_total, tokens_used,
+            len(included),
+            len(sorted_results),
+            savings_pct,
+            original_total,
+            tokens_used,
         )
 
     # Return a new context with trimmed results
@@ -222,18 +230,18 @@ def apply_token_budget(
 # These are conservative — actual limits are higher but leave room for safety margin
 MODEL_CONTEXT_BUDGETS: dict[str, int] = {
     # Claude models (200K context window, but use 6K for RAG context to stay fast)
-    "claude-haiku-4-5":        6_000,
-    "claude-sonnet-4-5":       8_000,
-    "claude-sonnet-4-6":       8_000,
-    "claude-opus-4-6":         10_000,
+    "claude-haiku-4-5": 6_000,
+    "claude-sonnet-4-5": 8_000,
+    "claude-sonnet-4-6": 8_000,
+    "claude-opus-4-6": 10_000,
     # OpenAI
-    "gpt-4o-mini":             6_000,
-    "gpt-4o":                  8_000,
+    "gpt-4o-mini": 6_000,
+    "gpt-4o": 8_000,
     # Ollama (varies by model, use conservative default)
-    "llama3.2":                4_000,
-    "llama3.1":                6_000,
-    "mistral":                 4_000,
-    "qwen2.5":                 6_000,
+    "llama3.2": 4_000,
+    "llama3.1": 6_000,
+    "mistral": 4_000,
+    "qwen2.5": 6_000,
 }
 
 DEFAULT_CONTEXT_BUDGET = 6_000
@@ -278,9 +286,10 @@ def deduplicate_results(
     Returns:
         Deduplicated list preserving order
     """
+
     def trigrams(text: str) -> set[str]:
         t = text.lower()
-        return {t[i:i+3] for i in range(len(t)-2)} if len(t) >= 3 else set()
+        return {t[i : i + 3] for i in range(len(t) - 2)} if len(t) >= 3 else set()
 
     kept: list[RetrievalResult] = []
     kept_trigrams: list[set[str]] = []

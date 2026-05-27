@@ -36,9 +36,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 import networkx as nx
 
@@ -56,12 +56,12 @@ class LightRAGResult:
     """Result from a LightRAG dual-level retrieval."""
 
     query: str
-    level: str                  # "low", "high", "auto"
-    resolved_level: str         # actual level used after auto-routing
+    level: str  # "low", "high", "auto"
+    resolved_level: str  # actual level used after auto-routing
     context_chunks: list[str]
     entities_used: list[str]
     communities_used: list[str]
-    confidence: float           # rough estimate: 1.0 = many entity/community hits
+    confidence: float  # rough estimate: 1.0 = many entity/community hits
 
 
 # ── Query classifier ──────────────────────────────────────────────────────────
@@ -89,7 +89,7 @@ def classify_query(query: str) -> str:
     High-level: thematic, relational, summarization questions
     Default: low (more precise, safer)
     """
-    low_hits  = len(_LOW_LEVEL_SIGNALS.findall(query))
+    low_hits = len(_LOW_LEVEL_SIGNALS.findall(query))
     high_hits = len(_HIGH_LEVEL_SIGNALS.findall(query))
 
     if high_hits > low_hits:
@@ -134,19 +134,28 @@ class LightRAGRetriever:
         if self.graph_path.exists():
             try:
                 from core.graph_rag import load_graph
+
                 self._graph = load_graph(self.graph_path)
-                logger.info("LightRAG: loaded graph with %d nodes, %d edges",
-                            self._graph.number_of_nodes(), self._graph.number_of_edges())
+                logger.info(
+                    "LightRAG: loaded graph with %d nodes, %d edges",
+                    self._graph.number_of_nodes(),
+                    self._graph.number_of_edges(),
+                )
             except Exception as e:
                 logger.warning("LightRAG: could not load graph from %s: %s", self.graph_path, e)
 
         if self.index_path.exists():
             try:
                 data = json.loads(self.index_path.read_text())
-                self._community_summaries = {int(k): v for k, v in data.get("communities", {}).items()}
+                self._community_summaries = {
+                    int(k): v for k, v in data.get("communities", {}).items()
+                }
                 self._entity_index = data.get("entity_index", {})
-                logger.info("LightRAG: loaded %d community summaries, %d entity entries",
-                            len(self._community_summaries), len(self._entity_index))
+                logger.info(
+                    "LightRAG: loaded %d community summaries, %d entity entries",
+                    len(self._community_summaries),
+                    len(self._entity_index),
+                )
             except Exception as e:
                 logger.warning("LightRAG: could not load index from %s: %s", self.index_path, e)
 
@@ -182,7 +191,7 @@ class LightRAGRetriever:
         added = 0
         for subj, pred, obj in new_triples:
             subj_norm = subj.lower().strip()
-            obj_norm  = obj.lower().strip()
+            obj_norm = obj.lower().strip()
 
             # Add or update nodes
             if subj_norm not in self._graph:
@@ -246,10 +255,7 @@ class LightRAGRetriever:
         Returns entity names sorted by length (longer = more specific).
         """
         q = query.lower()
-        matches = [
-            node for node in self._graph.nodes
-            if len(node) >= 3 and node in q
-        ]
+        matches = [node for node in self._graph.nodes if len(node) >= 3 and node in q]
         # Sort by length descending (more specific entities first)
         return sorted(matches, key=len, reverse=True)
 
@@ -294,13 +300,15 @@ class LightRAGRetriever:
                 continue
             # BFS neighborhood
             try:
-                neighbors = list(nx.single_source_shortest_path_length(
-                    self._graph, entity, cutoff=self.max_low_level_hops
-                ).keys())
+                neighbors = list(
+                    nx.single_source_shortest_path_length(
+                        self._graph, entity, cutoff=self.max_low_level_hops
+                    ).keys()
+                )
             except Exception:
                 neighbors = [entity]
 
-            for node in neighbors[:self.max_low_level_nodes]:
+            for node in neighbors[: self.max_low_level_nodes]:
                 if node in seen_nodes:
                     continue
                 seen_nodes.add(node)
@@ -313,7 +321,7 @@ class LightRAGRetriever:
                 for nbr in self._graph.neighbors(node):
                     preds = self._graph[node][nbr].get("predicates", [])
                     node_label = self._graph.nodes[node].get("label", node)
-                    nbr_label  = self._graph.nodes[nbr].get("label", nbr)
+                    nbr_label = self._graph.nodes[nbr].get("label", nbr)
                     for pred in preds:
                         facts.append(f"{node_label} {pred} {nbr_label}")
 
@@ -325,7 +333,9 @@ class LightRAGRetriever:
                 seen.add(f)
                 unique_facts.append(f)
 
-        logger.debug("LightRAG low-level: %d entities matched → %d facts", len(matched), len(unique_facts))
+        logger.debug(
+            "LightRAG low-level: %d entities matched → %d facts", len(matched), len(unique_facts)
+        )
         return unique_facts[:20]
 
     # ── High-level retrieval ──────────────────────────────────────────────────
@@ -358,14 +368,16 @@ class LightRAGRetriever:
             scored.append((score, comm_id, summary))
 
         scored.sort(key=lambda x: x[0], reverse=True)
-        top = scored[:self.max_high_level_communities]
+        top = scored[: self.max_high_level_communities]
 
         results = []
         for score, comm_id, summary in top:
             if score > 0:
                 results.append(f"[Community {comm_id} | relevance={score:.2f}]\n{summary}")
 
-        logger.debug("LightRAG high-level: scored %d communities, returning %d", len(scored), len(results))
+        logger.debug(
+            "LightRAG high-level: scored %d communities, returning %d", len(scored), len(results)
+        )
         return results
 
     # ── Auto-routing ──────────────────────────────────────────────────────────
@@ -396,16 +408,18 @@ class LightRAGRetriever:
 
         # Retrieve at appropriate level
         if resolved == "high":
-            chunks       = self.high_level_retrieve(query)
-            entities     = []
-            communities  = [f"community_{i}" for i in range(len(chunks))]
+            chunks = self.high_level_retrieve(query)
+            entities = []
+            communities = [f"community_{i}" for i in range(len(chunks))]
         else:
-            chunks       = self.low_level_retrieve(query)
-            entities     = self._match_entities(query)
-            communities  = []
+            chunks = self.low_level_retrieve(query)
+            entities = self._match_entities(query)
+            communities = []
 
         # Confidence: fraction of results returned (more results = more confident)
-        max_expected = self.max_low_level_nodes if resolved == "low" else self.max_high_level_communities
+        max_expected = (
+            self.max_low_level_nodes if resolved == "low" else self.max_high_level_communities
+        )
         confidence = min(1.0, len(chunks) / max(max_expected, 1))
 
         return LightRAGResult(
@@ -442,7 +456,7 @@ class LightRAGRetriever:
         Useful when query is ambiguous or when maximum context coverage is desired.
         Low-level results appear first (more specific), high-level context follows.
         """
-        low_chunks  = self.low_level_retrieve(query)
+        low_chunks = self.low_level_retrieve(query)
         high_chunks = self.high_level_retrieve(query)
 
         # Interleave: 2 low + 1 high pattern for balance
@@ -450,15 +464,18 @@ class LightRAGRetriever:
         li, hi = 0, 0
         while li < len(low_chunks) or hi < len(high_chunks):
             if li < len(low_chunks):
-                merged.append(low_chunks[li]); li += 1
+                merged.append(low_chunks[li])
+                li += 1
             if li < len(low_chunks):
-                merged.append(low_chunks[li]); li += 1
+                merged.append(low_chunks[li])
+                li += 1
             if hi < len(high_chunks):
-                merged.append(high_chunks[hi]); hi += 1
+                merged.append(high_chunks[hi])
+                hi += 1
 
-        entities    = self._match_entities(query)
+        entities = self._match_entities(query)
         communities = [f"community_{i}" for i in range(len(high_chunks))]
-        confidence  = min(1.0, (len(low_chunks) + len(high_chunks)) / 15)
+        confidence = min(1.0, (len(low_chunks) + len(high_chunks)) / 15)
 
         return LightRAGResult(
             query=query,
@@ -475,11 +492,13 @@ class LightRAGRetriever:
     def stats(self) -> dict:
         """Return graph and index statistics."""
         return {
-            "graph_nodes":        self._graph.number_of_nodes(),
-            "graph_edges":        self._graph.number_of_edges(),
+            "graph_nodes": self._graph.number_of_nodes(),
+            "graph_edges": self._graph.number_of_edges(),
             "community_summaries": len(self._community_summaries),
-            "entity_index_size":  len(self._entity_index),
-            "is_connected":       nx.is_connected(self._graph) if self._graph.number_of_nodes() > 0 else False,
+            "entity_index_size": len(self._entity_index),
+            "is_connected": nx.is_connected(self._graph)
+            if self._graph.number_of_nodes() > 0
+            else False,
         }
 
 
@@ -493,6 +512,7 @@ def get_light_rag() -> LightRAGRetriever:
     global _retriever
     if _retriever is None:
         from config import settings
+
         _retriever = LightRAGRetriever(
             max_low_level_hops=settings.lightrag_max_low_level_hops,
             max_high_level_communities=settings.lightrag_max_communities,

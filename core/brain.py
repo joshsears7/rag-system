@@ -17,7 +17,6 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 from config import settings
 from core.ingestion import get_chroma_client, get_embedding_model, ingest_document
@@ -54,7 +53,8 @@ def _stamp_metadata(source: str, brain_type: str, title: str, tags: list[str]) -
     except Exception:
         results = col.get(include=["metadatas"])
         results["ids"] = [
-            rid for rid, m in zip(results["ids"], results["metadatas"])
+            rid
+            for rid, m in zip(results["ids"], results["metadatas"])
             if m.get("source_file") == source
         ]
         results["metadatas"] = [m for m in results["metadatas"] if m.get("source_file") == source]
@@ -73,20 +73,24 @@ def _stamp_metadata(source: str, brain_type: str, title: str, tags: list[str]) -
     col.update(ids=results["ids"], metadatas=updated)
 
 
-def _build_context(question: str, docs: list[str], metas: list[dict], distances: list[float]) -> RetrievalContext:
+def _build_context(
+    question: str, docs: list[str], metas: list[dict], distances: list[float]
+) -> RetrievalContext:
     """Build a RetrievalContext from raw ChromaDB query results."""
     results = []
     for i, (doc, meta, dist) in enumerate(zip(docs, metas, distances)):
         score = max(0.0, min(1.0, 1.0 - dist))
-        results.append(RetrievalResult(
-            chunk_text=doc,
-            source=meta.get("source_file", meta.get("brain_title", "brain")),
-            similarity_score=score,
-            chunk_index=i,
-            page_number=meta.get("page_number") if meta.get("page_number", -1) != -1 else None,
-            section_title=meta.get("section_title") or None,
-            metadata=meta,
-        ))
+        results.append(
+            RetrievalResult(
+                chunk_text=doc,
+                source=meta.get("source_file", meta.get("brain_title", "brain")),
+                similarity_score=score,
+                chunk_index=i,
+                page_number=meta.get("page_number") if meta.get("page_number", -1) != -1 else None,
+                section_title=meta.get("section_title") or None,
+                metadata=meta,
+            )
+        )
     return RetrievalContext(query=question, results=results, query_mode=QueryMode.HYBRID)
 
 
@@ -117,7 +121,7 @@ def add_note(text: str, title: str = "", tags: list[str] | None = None) -> Inges
 def add_source(path_or_url: str, tags: list[str] | None = None, title: str = "") -> IngestResult:
     """Ingest a file path or URL into the Second Brain."""
     tags = tags or []
-    is_url = path_or_url.startswith("http://") or path_or_url.startswith("https://")
+    is_url = path_or_url.startswith(("http://", "https://"))
     brain_type = "url" if is_url else "file"
     derived_title = title or (path_or_url if is_url else Path(path_or_url).name)
 
@@ -139,7 +143,8 @@ def query_brain(
     tag filtering in Python, then runs LLM generation on filtered chunks.
     """
     import time as _time
-    from core.generation import get_backend, build_user_prompt, SYSTEM_PROMPT
+
+    from core.generation import SYSTEM_PROMPT, build_user_prompt, get_backend
 
     tags = tags or []
     col = _get_brain_collection()
@@ -314,7 +319,9 @@ def daily_digest(days: int = 1) -> str:
         tags = m.get("brain_tags", "")
         ts = m.get("brain_ingested_at", 0)
         dt = datetime.fromtimestamp(ts).strftime("%b %d %H:%M") if ts else "unknown time"
-        lines.append(f"- [{brain_type}] {title} (added {dt})" + (f" — tags: {tags}" if tags else ""))
+        lines.append(
+            f"- [{brain_type}] {title} (added {dt})" + (f" — tags: {tags}" if tags else "")
+        )
 
     items_list = "\n".join(lines)
     label = "today" if days == 1 else f"the last {days} days"
@@ -343,12 +350,12 @@ def watch_folder(
     Blocks until KeyboardInterrupt. Run in a background thread for non-blocking use.
     """
     try:
-        from watchdog.observers import Observer
         from watchdog.events import FileSystemEventHandler
-    except ImportError:
+        from watchdog.observers import Observer
+    except ImportError as exc:
         raise ImportError(
             "watchdog is required for folder watching. Install it with: pip install watchdog"
-        )
+        ) from exc
 
     directory = Path(directory)
     tags = tags or []
@@ -364,7 +371,9 @@ def watch_folder(
             logger.info("Brain watcher: new file detected: %s", path)
             try:
                 result = add_source(str(path), tags=tags)
-                logger.info("Brain watcher: ingested %d chunks from %s", result.chunks_added, path.name)
+                logger.info(
+                    "Brain watcher: ingested %d chunks from %s", result.chunks_added, path.name
+                )
             except Exception as e:
                 logger.error("Brain watcher: failed to ingest %s: %s", path, e)
 

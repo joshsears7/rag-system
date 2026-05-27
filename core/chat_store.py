@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from core.conversation import ConversationMemory, ConversationTurn
@@ -48,7 +48,7 @@ def _conn() -> sqlite3.Connection:
 
 def new_session(collection: str = "default") -> str:
     sid = uuid.uuid4().hex[:8]
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with _conn() as c:
         c.execute(
             "INSERT INTO sessions (id, collection, created_at, updated_at) VALUES (?,?,?,?)",
@@ -58,7 +58,7 @@ def new_session(collection: str = "default") -> str:
 
 
 def save_turn(session_id: str, turn: ConversationTurn) -> None:
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     with _conn() as c:
         c.execute(
             "INSERT INTO turns (session_id, question, answer, sources, collection, "

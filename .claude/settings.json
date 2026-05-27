@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Bash(cat .env*)"
+    ]
+  },
+  "env": {
+    "PYTHONPATH": "/Users/joshuasears/rag_system",
+    "PYTHON": "/opt/anaconda3/bin/python3"
+  }
+}

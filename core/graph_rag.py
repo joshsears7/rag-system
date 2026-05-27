@@ -21,9 +21,9 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, NamedTuple
+from typing import NamedTuple
 
 import networkx as nx
 
@@ -38,6 +38,7 @@ GRAPH_PATH = Path("./data/knowledge_graph.json")
 
 class Triple(NamedTuple):
     """A subject–predicate–object knowledge triple."""
+
     subject: str
     predicate: str
     obj: str
@@ -46,6 +47,7 @@ class Triple(NamedTuple):
 
 class GraphContext(NamedTuple):
     """Entities and relationships retrieved for a query."""
+
     entities_found: list[str]
     triples: list[Triple]
     narrative: str  # human-readable summary of graph context
@@ -101,7 +103,9 @@ def extract_triples(
             p = str(item.get("predicate", "")).strip()
             o = str(item.get("object", "")).strip()
             if s and p and o:
-                triples.append(Triple(subject=s.lower(), predicate=p.lower(), obj=o.lower(), source=source))
+                triples.append(
+                    Triple(subject=s.lower(), predicate=p.lower(), obj=o.lower(), source=source)
+                )
         return triples
     except (json.JSONDecodeError, KeyError, TypeError) as e:
         logger.debug("Triple extraction failed for '%s': %s", source, e)
@@ -140,7 +144,8 @@ class KnowledgeGraph:
                 self.graph = nx.node_link_graph(data)
                 logger.info(
                     "Loaded knowledge graph: %d nodes, %d edges",
-                    self.graph.number_of_nodes(), self.graph.number_of_edges(),
+                    self.graph.number_of_nodes(),
+                    self.graph.number_of_edges(),
                 )
             except (json.JSONDecodeError, KeyError) as e:
                 logger.warning("Could not load knowledge graph: %s. Starting fresh.", e)
@@ -151,7 +156,11 @@ class KnowledgeGraph:
         self.graph_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.graph_path, "w", encoding="utf-8") as f:
             json.dump(nx.node_link_data(self.graph), f, indent=2)
-        logger.debug("Knowledge graph saved (%d nodes, %d edges)", self.graph.number_of_nodes(), self.graph.number_of_edges())
+        logger.debug(
+            "Knowledge graph saved (%d nodes, %d edges)",
+            self.graph.number_of_nodes(),
+            self.graph.number_of_edges(),
+        )
 
     def add_triples(self, triples: list[Triple]) -> int:
         """
@@ -208,12 +217,14 @@ class KnowledgeGraph:
 
         triples = []
         for u, v, data in subgraph.edges(data=True):
-            triples.append(Triple(
-                subject=u,
-                predicate=data.get("predicate", "relates to"),
-                obj=v,
-                source=data.get("source", "unknown"),
-            ))
+            triples.append(
+                Triple(
+                    subject=u,
+                    predicate=data.get("predicate", "relates to"),
+                    obj=v,
+                    source=data.get("source", "unknown"),
+                )
+            )
         return triples
 
     def find_path(self, entity1: str, entity2: str) -> list[str] | None:
@@ -272,9 +283,11 @@ class KnowledgeGraph:
             undirected = self.graph.to_undirected()
             try:
                 from networkx.algorithms.community import louvain_communities
+
                 communities = louvain_communities(undirected)
             except (ImportError, AttributeError):
                 from networkx.algorithms.community import greedy_modularity_communities
+
                 communities = list(greedy_modularity_communities(undirected))
 
             result: dict[int, list[str]] = {}
@@ -290,7 +303,7 @@ class KnowledgeGraph:
 
     def build_community_summaries(
         self,
-        llm_fn: "Callable[[str], str]",  # type: ignore[name-defined]
+        llm_fn: Callable[[str], str],  # type: ignore[name-defined]
         max_communities: int = 20,
     ) -> dict[int, str]:
         """
@@ -326,7 +339,7 @@ class KnowledgeGraph:
                 f"Describe what these entities have in common and their key relationships.\n\n"
                 f"Entities: {', '.join(entities[:20])}\n"
                 f"Relationships:\n" + "\n".join(edges_text[:30]) + "\n\n"
-                f"Summary:"
+                "Summary:"
             )
             try:
                 summary = llm_fn(prompt).strip()
@@ -341,7 +354,7 @@ class KnowledgeGraph:
         self,
         question: str,
         community_summaries: dict[int, str],
-        llm_fn: "Callable[[str], str]",  # type: ignore[name-defined]
+        llm_fn: Callable[[str], str],  # type: ignore[name-defined]
         top_communities: int = 5,
     ) -> str:
         """
@@ -380,8 +393,7 @@ class KnowledgeGraph:
             return "No relevant communities found for this question."
 
         context = "\n\n".join(
-            f"[Community {cid} (overlap={overlap})]:\n{summary}"
-            for cid, overlap, summary in top
+            f"[Community {cid} (overlap={overlap})]:\n{summary}" for cid, overlap, summary in top
         )
 
         prompt = (
@@ -453,12 +465,16 @@ def retrieve_graph_context(query: str, graph: KnowledgeGraph, hops: int = 2) -> 
 
     # Build a human-readable narrative
     if all_triples:
-        lines = [f"- {t.subject} {t.predicate} {t.obj} [from: {t.source}]" for t in all_triples[:30]]
+        lines = [
+            f"- {t.subject} {t.predicate} {t.obj} [from: {t.source}]" for t in all_triples[:30]
+        ]
         narrative = "Knowledge Graph Context:\n" + "\n".join(lines)
     else:
         narrative = ""
 
-    logger.info("GraphRAG: found %d entities, %d triples for query", len(entities), len(all_triples))
+    logger.info(
+        "GraphRAG: found %d entities, %d triples for query", len(entities), len(all_triples)
+    )
     return GraphContext(entities_found=entities, triples=all_triples, narrative=narrative)
 
 

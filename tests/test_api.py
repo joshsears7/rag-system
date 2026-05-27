@@ -14,13 +14,12 @@ Tests:
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 from api import app
-from models import QueryMode
 
 
 @pytest.fixture
@@ -62,10 +61,13 @@ class TestIngest:
         )
 
         with patch("core.ingestion.ingest_document", return_value=mock_result):
-            response = client.post("/ingest", json={
-                "file_path": "test.txt",
-                "collection": "test_kb",
-            })
+            response = client.post(
+                "/ingest",
+                json={
+                    "file_path": "test.txt",
+                    "collection": "test_kb",
+                },
+            )
 
         assert response.status_code == 200
         data = response.json()
@@ -79,18 +81,26 @@ class TestIngest:
 
     def test_ingest_file_not_found(self, client: TestClient) -> None:
         with patch("core.ingestion.ingest_document", side_effect=FileNotFoundError("not found")):
-            response = client.post("/ingest", json={
-                "file_path": "/bad/path.txt",
-                "collection": "kb",
-            })
+            response = client.post(
+                "/ingest",
+                json={
+                    "file_path": "nonexistent_file_abc123.txt",
+                    "collection": "kb",
+                },
+            )
         assert response.status_code == 404
 
     def test_ingest_processing_error(self, client: TestClient) -> None:
-        with patch("core.ingestion.ingest_document", side_effect=RuntimeError("ChromaDB upsert failed")):
-            response = client.post("/ingest", json={
-                "file_path": "broken.pdf",
-                "collection": "kb",
-            })
+        with patch(
+            "core.ingestion.ingest_document", side_effect=RuntimeError("ChromaDB upsert failed")
+        ):
+            response = client.post(
+                "/ingest",
+                json={
+                    "file_path": "broken.pdf",
+                    "collection": "kb",
+                },
+            )
         assert response.status_code == 500
 
 
@@ -121,11 +131,14 @@ class TestQuery:
         )
 
         with patch("core.generation.answer_question", return_value=mock_result):
-            response = client.post("/query", json={
-                "question": "What is RAG?",
-                "collection": "kb",
-                "top_k": 5,
-            })
+            response = client.post(
+                "/query",
+                json={
+                    "question": "What is RAG?",
+                    "collection": "kb",
+                    "top_k": 5,
+                },
+            )
 
         assert response.status_code == 200
         data = response.json()
@@ -145,19 +158,27 @@ class TestQuery:
 
     def test_query_top_k_clamped(self, client: TestClient) -> None:
         """top_k must be between 1 and 50."""
-        response = client.post("/query", json={
-            "question": "test question",
-            "collection": "kb",
-            "top_k": 9999,
-        })
+        response = client.post(
+            "/query",
+            json={
+                "question": "test question",
+                "collection": "kb",
+                "top_k": 9999,
+            },
+        )
         assert response.status_code == 422
 
     def test_query_runtime_error_returns_500(self, client: TestClient) -> None:
-        with patch("core.generation.answer_question", side_effect=RuntimeError("LLM backend unavailable")):
-            response = client.post("/query", json={
-                "question": "Will this fail?",
-                "collection": "kb",
-            })
+        with patch(
+            "core.generation.answer_question", side_effect=RuntimeError("LLM backend unavailable")
+        ):
+            response = client.post(
+                "/query",
+                json={
+                    "question": "Will this fail?",
+                    "collection": "kb",
+                },
+            )
         assert response.status_code == 500
 
 

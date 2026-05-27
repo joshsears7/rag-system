@@ -15,18 +15,16 @@ Architecture:
 
 from __future__ import annotations
 
-import logging
 import time
-from typing import Iterator, Protocol
+from collections.abc import Iterator
+from typing import Protocol
 
 import requests
+from loguru import logger
 
 from config import LLMBackend, settings
-from models import QueryRequest, QueryResponse, RetrievalContext, SourceCitation
 from core.retrieval import get_cache, retrieve
-
-logger = logging.getLogger(__name__)
-
+from models import QueryRequest, QueryResponse, RetrievalContext, SourceCitation
 
 # ── LLM Backend Protocol ──────────────────────────────────────────────────────
 
@@ -82,9 +80,10 @@ class OllamaBackend:
             logger.info("Ollama connected at '%s' (model: %s)", self.base_url, self.model)
         except requests.RequestException as e:
             logger.warning(
-                "Ollama not reachable at '%s': %s. "
-                "Start Ollama and run: ollama pull %s",
-                self.base_url, e, self.model,
+                "Ollama not reachable at '%s': %s. Start Ollama and run: ollama pull %s",
+                self.base_url,
+                e,
+                self.model,
             )
 
     def _chat(self, messages: list[dict], stream: bool = False) -> dict:
@@ -126,6 +125,7 @@ class OllamaBackend:
 
     def complete_stream(self, system_prompt: str, user_prompt: str) -> Iterator[str]:
         import json as _json
+
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
@@ -137,7 +137,9 @@ class OllamaBackend:
             "options": {"temperature": settings.temperature, "num_predict": settings.max_tokens},
         }
         try:
-            with requests.post(f"{self.base_url}/api/chat", json=payload, stream=True, timeout=120) as resp:
+            with requests.post(
+                f"{self.base_url}/api/chat", json=payload, stream=True, timeout=120
+            ) as resp:
                 resp.raise_for_status()
                 for line in resp.iter_lines():
                     if line:
@@ -165,26 +167,35 @@ class ClaudeBackend:
     def __init__(self) -> None:
         try:
             import anthropic
+
             self._client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
             self.model = settings.claude_model
             logger.info("Claude backend initialized (model: %s)", self.model)
         except ImportError as e:
-            raise ImportError(
-                "anthropic package not installed. Run: pip install anthropic"
-            ) from e
+            raise ImportError("anthropic package not installed. Run: pip install anthropic") from e
 
     def complete(self, system_prompt: str, user_prompt: str) -> tuple[str, int, str]:
         import anthropic
+
         try:
             msg = self._client.messages.create(
                 model=self.model,
                 max_tokens=settings.max_tokens,
                 temperature=settings.temperature,
-                system=system_prompt,
+                system=[
+                    {
+                        "type": "text",
+                        "text": system_prompt,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ],
                 messages=[{"role": "user", "content": user_prompt}],
             )
             text = msg.content[0].text if msg.content else ""
+            cache_read = getattr(msg.usage, "cache_read_input_tokens", 0)
             tokens = msg.usage.input_tokens + msg.usage.output_tokens
+            if cache_read:
+                logger.debug("Cache hit: %d tokens read from cache", cache_read)
             return text, tokens, self.model
         except anthropic.APIError as e:
             raise RuntimeError(f"Claude API error: {e}") from e
@@ -198,16 +209,22 @@ class ClaudeBackend:
 
     def complete_stream(self, system_prompt: str, user_prompt: str) -> Iterator[str]:
         import anthropic
+
         try:
             with self._client.messages.stream(
                 model=self.model,
                 max_tokens=settings.max_tokens,
                 temperature=settings.temperature,
-                system=system_prompt,
+                system=[
+                    {
+                        "type": "text",
+                        "text": system_prompt,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ],
                 messages=[{"role": "user", "content": user_prompt}],
             ) as stream:
-                for text in stream.text_stream:
-                    yield text
+                yield from stream.text_stream
         except anthropic.APIError as e:
             raise RuntimeError(f"Claude API error: {e}") from e
 
@@ -225,13 +242,12 @@ class OpenAIBackend:
     def __init__(self) -> None:
         try:
             from openai import OpenAI
+
             self._client = OpenAI(api_key=settings.openai_api_key)
             self.model = settings.openai_model
             logger.info("OpenAI backend initialized (model: %s)", self.model)
         except ImportError as e:
-            raise ImportError(
-                "openai package not installed. Run: pip install openai"
-            ) from e
+            raise ImportError("openai package not installed. Run: pip install openai") from e
 
     def complete(self, system_prompt: str, user_prompt: str) -> tuple[str, int, str]:
         try:
@@ -385,13 +401,14 @@ def extract_sources(context: RetrievalContext) -> list[SourceCitation]:
 # ── CRAG evaluation function ──────────────────────────────────────────────────
 
 
-def make_crag_evaluator(backend: LLMBackendProtocol) -> "Callable[[str, list[str]], float]":  # type: ignore[name-defined]  # noqa: F821
+def make_crag_evaluator(backend: LLMBackendProtocol) -> Callable[[str, list[str]], float]:  # type: ignore[name-defined]  # noqa: F821
     """
     Return a CRAG evaluation callable that uses the active LLM backend.
 
     The evaluator asks the LLM to rate how relevant retrieved chunks are
     to the original question (0-1 scale).
     """
+
     def evaluate(question: str, chunk_texts: list[str]) -> float:
         context_preview = "\n\n".join(chunk_texts[:3])[:1500]
         prompt = (
@@ -406,7 +423,10 @@ def make_crag_evaluator(backend: LLMBackendProtocol) -> "Callable[[str, list[str
             score = float(raw.split()[0].rstrip(",.:"))
             return max(0.0, min(1.0, score))
         except (ValueError, IndexError):
-            logger.warning("CRAG: could not parse relevance score from LLM response '%s', defaulting to 0.5", raw[:50])
+            logger.warning(
+                "CRAG: could not parse relevance score from LLM response '%s', defaulting to 0.5",
+                raw[:50],
+            )
             return 0.5
 
     return evaluate
@@ -425,6 +445,7 @@ def answer_question(request: QueryRequest) -> QueryResponse:
 
     # ── Langfuse trace ─────────────────────────────────────────────────────────
     from core.observability import start_trace
+
     session_id = getattr(request, "session_id", None)
     trace = start_trace(request.question, request.collection, session_id=session_id)
 
@@ -432,6 +453,7 @@ def answer_question(request: QueryRequest) -> QueryResponse:
     cache = get_cache()
     if cache and settings.enable_cache:
         from core.ingestion import get_embedding_model
+
         model = get_embedding_model()
         q_emb = model.encode([request.question], normalize_embeddings=True)[0].tolist()
         cached = cache.get(request.question, q_emb)
@@ -448,19 +470,25 @@ def answer_question(request: QueryRequest) -> QueryResponse:
     evaluate_fn = make_crag_evaluator(backend) if settings.use_hybrid_search else None
 
     context = retrieve(request, generate_fn=generate_fn, evaluate_fn=evaluate_fn)
-    trace.log_retrieval(context.results, query_mode=request.mode.value if hasattr(request.mode, "value") else str(request.mode))
+    trace.log_retrieval(
+        context.results,
+        query_mode=request.mode.value if hasattr(request.mode, "value") else str(request.mode),
+    )
 
     # ── Token budget: deduplicate + trim to model context window ──────────────
     if not context.is_empty:
         try:
             from core.token_budget import optimize_context
+
             context, budget_info = optimize_context(
                 context=context,
                 question=request.question,
                 system_prompt=SYSTEM_PROMPT,
-                model_name=settings.claude_model if settings.llm_backend == LLMBackend.CLAUDE else
-                           settings.openai_model if settings.llm_backend == LLMBackend.OPENAI else
-                           settings.ollama_model,
+                model_name=settings.claude_model
+                if settings.llm_backend == LLMBackend.CLAUDE
+                else settings.openai_model
+                if settings.llm_backend == LLMBackend.OPENAI
+                else settings.ollama_model,
             )
             if budget_info.truncated:
                 logger.info(
@@ -474,16 +502,16 @@ def answer_question(request: QueryRequest) -> QueryResponse:
             logger.warning("Token budget optimization failed (non-fatal): %s", e)
 
     # ── Sufficient Context check (Google ICLR 2025) ────────────────────────────
-    sufficiency_score: float | None = None
-    sufficiency_recommendation: str = "generate"
     if settings.enable_sufficient_context and not context.is_empty:
         try:
             from core.sufficient_context import get_checker
+
             checker = get_checker()
             # Re-create if threshold changed in settings
             if abs(checker.sufficiency_threshold - settings.sufficient_context_threshold) > 0.01:
-                from core.sufficient_context import SufficientContextChecker
                 import core.sufficient_context as _sc_module
+                from core.sufficient_context import SufficientContextChecker
+
                 _sc_module._checker = SufficientContextChecker(
                     sufficiency_threshold=settings.sufficient_context_threshold,
                 )
@@ -494,13 +522,12 @@ def answer_question(request: QueryRequest) -> QueryResponse:
                 llm_fn=backend.complete_raw if settings.sufficient_context_self_rating else None,
                 enable_self_rating=settings.sufficient_context_self_rating,
             )
-            sufficiency_score = suf.overall_score
-            sufficiency_recommendation = suf.recommendation
             logger.debug("Sufficiency: %s (score=%.2f)", suf.recommendation, suf.overall_score)
 
             # If abstaining, return immediately without calling LLM
             if suf.recommendation == "abstain":
                 from core.sufficient_context import abstention_response
+
                 abstention_answer = abstention_response(suf)
                 latency_ms = (time.perf_counter() - start) * 1000
                 trace.finish(answer=abstention_answer, tokens=0, latency_ms=latency_ms)
@@ -548,6 +575,7 @@ def answer_question(request: QueryRequest) -> QueryResponse:
     # ── Store in cache ─────────────────────────────────────────────────────────
     if cache and settings.enable_cache and not context.is_empty:
         from core.ingestion import get_embedding_model
+
         model = get_embedding_model()
         q_emb = model.encode([request.question], normalize_embeddings=True)[0].tolist()
         cache.put(request.question, response, q_emb)
@@ -556,6 +584,7 @@ def answer_question(request: QueryRequest) -> QueryResponse:
     if settings.enable_audit_log:
         try:
             from core.security import audit_query
+
             audit_query(
                 question=request.question,
                 collection=request.collection,
@@ -567,7 +596,9 @@ def answer_question(request: QueryRequest) -> QueryResponse:
             logger.debug("Audit log failed: %s", e)
 
     trace.finish(answer=answer, tokens=tokens_used, latency_ms=latency_ms)
-    logger.info("Generated answer in %.0fms (%d tokens, %d sources)", latency_ms, tokens_used, len(sources))
+    logger.info(
+        "Generated answer in %.0fms (%d tokens, %d sources)", latency_ms, tokens_used, len(sources)
+    )
     return response
 
 
@@ -599,6 +630,7 @@ def answer_structured(
         Dict matching the schema, extracted from retrieved context
     """
     import json as _json
+
     backend = get_backend()
 
     context = retrieve(request, generate_fn=backend.complete_raw)
@@ -608,13 +640,16 @@ def answer_structured(
     # ── Token budget optimization ──────────────────────────────────────────────
     try:
         from core.token_budget import optimize_context
+
         context, _ = optimize_context(
             context=context,
             question=request.question,
             system_prompt="",
-            model_name=settings.claude_model if settings.llm_backend == LLMBackend.CLAUDE else
-                       settings.openai_model if settings.llm_backend == LLMBackend.OPENAI else
-                       settings.ollama_model,
+            model_name=settings.claude_model
+            if settings.llm_backend == LLMBackend.CLAUDE
+            else settings.openai_model
+            if settings.llm_backend == LLMBackend.OPENAI
+            else settings.ollama_model,
         )
     except Exception as e:
         logger.warning("Token budget optimization skipped for structured output: %s", e)
@@ -636,7 +671,10 @@ def answer_structured(
     # Use Claude's structured output if available
     if settings.llm_backend.value == "claude" and settings.anthropic_api_key:
         try:
-            import anthropic, json as _json2
+            import json as _json2
+
+            import anthropic
+
             client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
             msg = client.messages.create(
                 model=settings.claude_model,
@@ -647,6 +685,7 @@ def answer_structured(
             raw = msg.content[0].text.strip()
             # Strip markdown fences if present
             import re
+
             raw = re.sub(r"^```(?:json)?\s*", "", raw).rstrip("` \n")
             return _json2.loads(raw)
         except Exception as e:
@@ -654,7 +693,9 @@ def answer_structured(
 
     # Fallback: any backend
     try:
-        import json as _json3, re as _re
+        import json as _json3
+        import re as _re
+
         raw = backend.complete_raw(f"{system}\n\n{user_prompt}").strip()
         raw = _re.sub(r"^```(?:json)?\s*", "", raw).rstrip("` \n")
         return _json3.loads(raw)

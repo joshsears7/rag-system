@@ -24,10 +24,12 @@ All functions are no-ops if Langfuse is not configured — zero overhead.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
+from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any, Generator
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +46,9 @@ def _get_langfuse():
 
     try:
         from langfuse import Langfuse
+
         from config import settings
+
         pk = getattr(settings, "langfuse_public_key", "")
         sk = getattr(settings, "langfuse_secret_key", "")
         host = getattr(settings, "langfuse_host", "https://cloud.langfuse.com")
@@ -54,7 +58,9 @@ def _get_langfuse():
             _enabled = True
             logger.info("Langfuse observability initialized (host: %s)", host)
         else:
-            logger.debug("Langfuse not configured (LANGFUSE_PUBLIC_KEY/SECRET_KEY missing). Tracing disabled.")
+            logger.debug(
+                "Langfuse not configured (LANGFUSE_PUBLIC_KEY/SECRET_KEY missing). Tracing disabled."
+            )
     except ImportError:
         logger.debug("langfuse not installed. pip install langfuse for semantic tracing.")
     except Exception as e:
@@ -111,23 +117,19 @@ class RAGTrace:
         """Context manager for a named span within this trace."""
         span = None
         if self._trace:
-            try:
+            with contextlib.suppress(Exception):
                 span = self._trace.span(
                     name=name,
                     input=input_data or {},
                     start_time=time.perf_counter(),
                 )
-            except Exception:
-                pass
 
         try:
             yield span
         finally:
             if span:
-                try:
+                with contextlib.suppress(Exception):
                     span.end()
-                except Exception:
-                    pass
 
     def log_retrieval(
         self,

@@ -18,14 +18,14 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
 from rank_bm25 import BM25Okapi
 from sentence_transformers import CrossEncoder
 
-from config import Settings, settings
-from core.ingestion import get_chroma_client, get_embedding_model, get_or_create_collection
+from config import settings
+from core.ingestion import get_embedding_model, get_or_create_collection
 from models import (
     CacheEntry,
     QueryMode,
@@ -91,7 +91,7 @@ class SemanticCache:
             return best_entry
         return None
 
-    def put(self, query: str, response: "QueryResponse", embedding: list[float]) -> None:  # type: ignore[name-defined]  # noqa: F821
+    def put(self, query: str, response: QueryResponse, embedding: list[float]) -> None:  # type: ignore[name-defined]  # noqa: F821
         """Store a new cache entry, evicting LRU (by hit_count) if at capacity."""
         if len(self._entries) >= self.max_size:
             # O(n) scan to find the min-hit entry — avoids O(n log n) sort on every insert
@@ -107,16 +107,20 @@ class SemanticCache:
 
 
 # Module-level cache singleton
-_cache = SemanticCache(
-    max_size=settings.cache_max_size,
-    threshold=settings.cache_similarity_threshold,
-) if settings.enable_cache else None
+_cache = (
+    SemanticCache(
+        max_size=settings.cache_max_size,
+        threshold=settings.cache_similarity_threshold,
+    )
+    if settings.enable_cache
+    else None
+)
 
 
 # ── BM25 index (cached per collection) ────────────────────────────────────────
 
 # Cache BM25 indexes per collection name. Invalidated on ingest via invalidate_bm25_cache().
-_bm25_cache: dict[str, "BM25Index"] = {}
+_bm25_cache: dict[str, BM25Index] = {}
 
 
 def invalidate_bm25_cache(collection_name: str | None = None) -> None:
@@ -264,12 +268,14 @@ def apply_mmr(
             # Subsequent picks: MMR score
             selected_embs = [embeddings.get(r.chunk_text, []) for r in selected]
 
-            def mmr_score(r: RetrievalResult) -> float:
+            def mmr_score(r: RetrievalResult, _selected_embs: list = selected_embs) -> float:
                 emb = embeddings.get(r.chunk_text, [])
                 if not emb or len(emb) == 0:
                     return 0.0
                 relevance = cosine(emb, query_embedding)
-                redundancy = max((cosine(emb, s) for s in selected_embs if s and len(s) > 0), default=0.0)
+                redundancy = max(
+                    (cosine(emb, s) for s in _selected_embs if s and len(s) > 0), default=0.0
+                )
                 return lambda_mult * relevance - (1 - lambda_mult) * redundancy
 
             best = max(remaining, key=mmr_score)
@@ -314,7 +320,9 @@ def _dense_retrieve(
         # ChromaDB cosine distance → similarity: sim = 1 - dist (for normalized vecs)
         similarity = max(0.0, 1.0 - float(dist))
         # Convert numpy arrays to plain Python lists to avoid ambiguous truth value errors
-        emb_list = emb.tolist() if hasattr(emb, "tolist") else (list(emb) if emb is not None else [])
+        emb_list = (
+            emb.tolist() if hasattr(emb, "tolist") else (list(emb) if emb is not None else [])
+        )
         out.append((doc, meta, similarity, emb_list))
     return out
 
@@ -371,7 +379,9 @@ def expand_query(question: str, generate_fn: Callable[[str], str], n: int = 3) -
         f"Original question: {question}\n\nAlternative questions:"
     )
     raw = generate_fn(prompt)
-    alternatives = [q.strip() for q in raw.strip().splitlines() if q.strip() and q.strip() != question]
+    alternatives = [
+        q.strip() for q in raw.strip().splitlines() if q.strip() and q.strip() != question
+    ]
     all_queries = [question] + alternatives[:n]
     logger.debug("Multi-query expansion: %d queries", len(all_queries))
     return all_queries
@@ -520,15 +530,17 @@ def retrieve(
 
         embeddings_lookup[doc_text] = emb
 
-        candidates.append(RetrievalResult(
-            chunk_text=doc_text,
-            source=meta.get("source_file", "unknown"),
-            similarity_score=round(sim_score, 4),
-            chunk_index=int(meta.get("chunk_index", 0)),
-            page_number=int(meta["page_number"]) if meta.get("page_number", -1) != -1 else None,
-            section_title=meta.get("section_title") or None,
-            metadata={k: v for k, v in meta.items()},
-        ))
+        candidates.append(
+            RetrievalResult(
+                chunk_text=doc_text,
+                source=meta.get("source_file", "unknown"),
+                similarity_score=round(sim_score, 4),
+                chunk_index=int(meta.get("chunk_index", 0)),
+                page_number=int(meta["page_number"]) if meta.get("page_number", -1) != -1 else None,
+                section_title=meta.get("section_title") or None,
+                metadata=dict(meta),
+            )
+        )
 
     if not candidates:
         logger.info("No results above similarity threshold %.2f", settings.similarity_threshold)
@@ -564,7 +576,6 @@ def retrieve(
 
     # ── 9. CRAG self-correction + web search fallback ─────────────────────────
     crag_triggered = False
-    web_fallback_triggered = False
     if evaluate_fn and final_results:
         quality = evaluate_retrieval_quality(question, final_results, evaluate_fn)
         if quality < 0.5:
@@ -583,36 +594,48 @@ def retrieve(
                 rewrite_emb = model.encode([rewritten], normalize_embeddings=True)[0].tolist()
                 raw2 = _dense_retrieve(rewrite_emb, request.collection, fetch_k)
                 new_candidates = []
-                for doc, meta, score, emb in raw2:
+                for doc, meta, score, _emb in raw2:
                     if score < settings.similarity_threshold:
                         continue
-                    new_candidates.append(RetrievalResult(
-                        chunk_text=doc,
-                        source=meta.get("source_file", "unknown"),
-                        similarity_score=round(score, 4),
-                        chunk_index=int(meta.get("chunk_index", 0)),
-                        page_number=int(meta["page_number"]) if meta.get("page_number", -1) != -1 else None,
-                        section_title=meta.get("section_title") or None,
-                        metadata=meta,
-                    ))
+                    new_candidates.append(
+                        RetrievalResult(
+                            chunk_text=doc,
+                            source=meta.get("source_file", "unknown"),
+                            similarity_score=round(score, 4),
+                            chunk_index=int(meta.get("chunk_index", 0)),
+                            page_number=int(meta["page_number"])
+                            if meta.get("page_number", -1) != -1
+                            else None,
+                            section_title=meta.get("section_title") or None,
+                            metadata=meta,
+                        )
+                    )
                 if new_candidates:
-                    final_results = new_candidates[:request.top_k]
+                    final_results = new_candidates[: request.top_k]
                     logger.info("CRAG: second-pass returned %d results", len(final_results))
 
             # ── Web search fallback (if CRAG still low quality) ───────────────
             if settings.web_search_fallback:
                 # Re-evaluate after rewrite
-                rewrite_quality = evaluate_retrieval_quality(question, final_results, evaluate_fn) if final_results else 0.0
+                rewrite_quality = (
+                    evaluate_retrieval_quality(question, final_results, evaluate_fn)
+                    if final_results
+                    else 0.0
+                )
                 if rewrite_quality < settings.crag_web_fallback_threshold or not final_results:
-                    logger.info("CRAG: triggering web search fallback (score=%.2f)", rewrite_quality)
+                    logger.info(
+                        "CRAG: triggering web search fallback (score=%.2f)", rewrite_quality
+                    )
                     try:
-                        from core.web_search import web_search, web_results_to_retrieval
-                        web_hits = web_search(question, max_results=4, provider=settings.web_search_provider)
+                        from core.web_search import web_results_to_retrieval, web_search
+
+                        web_hits = web_search(
+                            question, max_results=4, provider=settings.web_search_provider
+                        )
                         if web_hits:
                             web_results = web_results_to_retrieval(web_hits)
                             # Merge: local results first, web results after
-                            final_results = (final_results + web_results)[:request.top_k]
-                            web_fallback_triggered = True
+                            final_results = (final_results + web_results)[: request.top_k]
                             logger.info("Web fallback: added %d web results", len(web_hits))
                     except Exception as e:
                         logger.warning("Web search fallback failed: %s", e)
@@ -621,15 +644,22 @@ def retrieve(
     if settings.enable_injection_detection and final_results:
         try:
             from core.security import detect_injection
+
             clean_results = []
             blocked = 0
             for r in final_results:
                 injection = detect_injection(r.chunk_text)
                 if injection.is_injection:
                     blocked += 1
-                    logger.warning("Blocked chunk from '%s' (injection score=%.2f)", r.source, injection.risk_score)
+                    logger.warning(
+                        "Blocked chunk from '%s' (injection score=%.2f)",
+                        r.source,
+                        injection.risk_score,
+                    )
                     # Replace chunk text with warning rather than silently dropping
-                    r = r.model_copy(update={"chunk_text": "[CHUNK SANITIZED: potential injection detected]"})
+                    r = r.model_copy(
+                        update={"chunk_text": "[CHUNK SANITIZED: potential injection detected]"}
+                    )
                 clean_results.append(r)
             if blocked:
                 logger.info("Injection detection: blocked/sanitized %d chunk(s)", blocked)
@@ -640,7 +670,11 @@ def retrieve(
     elapsed = time.perf_counter() - start
     logger.info(
         "Retrieval: %d results in %.3fs (hybrid=%s, reranked=%s, crag=%s)",
-        len(final_results), elapsed, use_hybrid, settings.use_reranker, crag_triggered,
+        len(final_results),
+        elapsed,
+        use_hybrid,
+        settings.use_reranker,
+        crag_triggered,
     )
 
     return RetrievalContext(
@@ -669,12 +703,6 @@ def retrieve_with_cache(
     if not settings.enable_cache or _cache is None:
         return retrieve(request, generate_fn, evaluate_fn), False
 
-    model = get_embedding_model()
-    q_emb = model.encode([request.question], normalize_embeddings=True)[0].tolist()
-
-    # Note: cache stores full QueryResponse; we return a flag so generation
-    # can bypass LLM if cache has a full response. Cache lookup here for
-    # retrieval context is handled at the orchestration layer in generation.py.
     return retrieve(request, generate_fn, evaluate_fn), False
 
 

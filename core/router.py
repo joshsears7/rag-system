@@ -14,7 +14,7 @@ Strategies:
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
 
@@ -40,7 +40,9 @@ class CollectionProfile:
     def get_embedding(self) -> list[float]:
         if self._embedding is None:
             model = get_embedding_model()
-            self._embedding = model.encode([self.description], normalize_embeddings=True)[0].tolist()
+            self._embedding = model.encode([self.description], normalize_embeddings=True)[
+                0
+            ].tolist()
         return self._embedding
 
 
@@ -156,7 +158,9 @@ class QueryRouter:
             name = col["name"]
             if name not in self.profiles:
                 # Use the collection name as the description (best we can do without user input)
-                self.profiles[name] = CollectionProfile(name, f"Knowledge base: {name.replace('_', ' ')}")
+                self.profiles[name] = CollectionProfile(
+                    name, f"Knowledge base: {name.replace('_', ' ')}"
+                )
         logger.info("Router: auto-registered %d collections", len(self.profiles))
 
     def route(

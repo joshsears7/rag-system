@@ -4,9 +4,7 @@ Tests for core/cot_rag.py — Chain-of-Thought RAG (EMNLP 2025).
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
-
-import pytest
+from unittest.mock import MagicMock
 
 
 class TestDecomposeQuestion:
@@ -23,7 +21,9 @@ class TestDecomposeQuestion:
     def test_respects_max_steps(self) -> None:
         from core.cot_rag import decompose_question
 
-        mock_llm = MagicMock(return_value="1. Step one\n2. Step two\n3. Step three\n4. Step four\n5. Step five")
+        mock_llm = MagicMock(
+            return_value="1. Step one\n2. Step two\n3. Step three\n4. Step four\n5. Step five"
+        )
         steps = decompose_question("question", mock_llm, max_steps=3)
         assert len(steps) <= 3
 
@@ -38,7 +38,9 @@ class TestDecomposeQuestion:
     def test_parses_numbered_list(self) -> None:
         from core.cot_rag import decompose_question
 
-        mock_llm = MagicMock(return_value="1. Find the revenue figure\n2. Calculate the growth rate")
+        mock_llm = MagicMock(
+            return_value="1. Find the revenue figure\n2. Calculate the growth rate"
+        )
         steps = decompose_question("question", mock_llm)
         assert "Find the revenue figure" in steps
         assert "Calculate the growth rate" in steps
@@ -79,7 +81,7 @@ class TestSynthesizeStep:
 
 class TestSynthesizeFinal:
     def test_returns_answer_and_token_count(self) -> None:
-        from core.cot_rag import synthesize_final, ReasoningStep
+        from core.cot_rag import ReasoningStep, synthesize_final
 
         steps = [
             ReasoningStep(
@@ -104,14 +106,16 @@ class TestSynthesizeFinal:
 class TestRunCoTRAG:
     def test_returns_cot_result(self) -> None:
         from core.cot_rag import run_cot_rag
-        from models import RetrievalContext, QueryMode
+        from models import QueryMode, RetrievalContext
 
-        mock_llm = MagicMock(side_effect=[
-            "1. Find what X is\n2. Find how X works",  # decompose
-            "X is a framework for RAG",                 # step 1 synthesis
-            "X works by retrieving chunks",             # step 2 synthesis
-            "X is a RAG framework that retrieves chunks.",  # final synthesis
-        ])
+        mock_llm = MagicMock(
+            side_effect=[
+                "1. Find what X is\n2. Find how X works",  # decompose
+                "X is a framework for RAG",  # step 1 synthesis
+                "X works by retrieving chunks",  # step 2 synthesis
+                "X is a RAG framework that retrieves chunks.",  # final synthesis
+            ]
+        )
 
         def mock_retrieve(req):
             return RetrievalContext(
@@ -136,13 +140,15 @@ class TestRunCoTRAG:
 
     def test_warns_on_no_context(self) -> None:
         from core.cot_rag import run_cot_rag
-        from models import RetrievalContext, QueryMode
+        from models import QueryMode, RetrievalContext
 
-        mock_llm = MagicMock(side_effect=[
-            "1. Step one",
-            "Not found in context.",
-            "No answer available.",
-        ])
+        mock_llm = MagicMock(
+            side_effect=[
+                "1. Step one",
+                "Not found in context.",
+                "No answer available.",
+            ]
+        )
 
         def mock_retrieve(req):
             return RetrievalContext(
@@ -162,7 +168,7 @@ class TestRunCoTRAG:
         assert len(result.warnings) > 0
 
     def test_trace_markdown_property(self) -> None:
-        from core.cot_rag import run_cot_rag, CoTResult, ReasoningStep
+        from core.cot_rag import CoTResult, ReasoningStep
 
         result = CoTResult(
             question="test?",
@@ -192,13 +198,14 @@ class TestRunCoTRAG:
 
 class TestQueryClassifier:
     def test_who_what_routes_low(self) -> None:
-        from core.cot_rag import decompose_question
         # Just testing the classify function doesn't error
         from core.light_rag import classify_query
+
         assert classify_query("Who is the CEO?") == "low"
         assert classify_query("What is machine learning?") == "low"
 
     def test_summarize_routes_high(self) -> None:
         from core.light_rag import classify_query
+
         assert classify_query("Summarize the key themes") == "high"
         assert classify_query("Why is this important overall?") == "high"

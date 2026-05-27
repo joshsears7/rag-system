@@ -21,8 +21,8 @@ from __future__ import annotations
 
 import logging
 import time
-from functools import wraps
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -30,18 +30,18 @@ logger = logging.getLogger(__name__)
 
 try:
     from prometheus_client import (
-        CollectorRegistry,
         Counter,
         Gauge,
         Histogram,
-        Summary,
         make_asgi_app,
-        multiprocess,
     )
+
     PROMETHEUS_AVAILABLE = True
 except ImportError:
     PROMETHEUS_AVAILABLE = False
-    logger.info("prometheus-client not installed. Metrics endpoint disabled. pip install prometheus-client")
+    logger.info(
+        "prometheus-client not installed. Metrics endpoint disabled. pip install prometheus-client"
+    )
 
 
 def _make_metrics():
@@ -125,7 +125,6 @@ def instrument_app(app: Any) -> None:
         return
 
     from fastapi import Request, Response
-    from fastapi.routing import APIRoute
 
     @app.middleware("http")
     async def metrics_middleware(request: Request, call_next: Callable) -> Response:
@@ -138,7 +137,9 @@ def instrument_app(app: Any) -> None:
         status = str(response.status_code)
 
         if _metrics:
-            _metrics.request_count.labels(endpoint=endpoint, method=method, status_code=status).inc()
+            _metrics.request_count.labels(
+                endpoint=endpoint, method=method, status_code=status
+            ).inc()
             _metrics.request_latency.labels(endpoint=endpoint).observe(latency)
 
         return response
@@ -209,8 +210,12 @@ def log_query_event(
     """Emit a structured log event for a completed query (JSON-friendly)."""
     logger.info(
         "QUERY | collection=%s | chunks=%d | tokens=%d | latency=%.0fms | cache=%s | backend=%s | q=%s",
-        collection, chunks_retrieved, tokens_used, latency_ms,
-        "HIT" if cache_hit else "MISS", backend,
+        collection,
+        chunks_retrieved,
+        tokens_used,
+        latency_ms,
+        "HIT" if cache_hit else "MISS",
+        backend,
         question[:80].replace("\n", " "),
     )
 
@@ -219,5 +224,8 @@ def log_ingest_event(source: str, collection: str, chunks_added: int, elapsed: f
     """Emit a structured log event for a completed ingestion."""
     logger.info(
         "INGEST | source=%s | collection=%s | chunks_added=%d | elapsed=%.2fs",
-        source, collection, chunks_added, elapsed,
+        source,
+        collection,
+        chunks_added,
+        elapsed,
     )

@@ -21,7 +21,7 @@ Reference:
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -119,9 +119,11 @@ def contextualize_chunks(
     actual_llm_fn = llm_fn
     if use_cheap_model:
         try:
-            from config import settings, LLMBackend
+            from config import LLMBackend, settings
+
             if settings.llm_backend == LLMBackend.CLAUDE and settings.anthropic_api_key:
                 import anthropic
+
                 _haiku_client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
                 def haiku_fn(prompt: str) -> str:
@@ -153,6 +155,7 @@ def contextualize_chunks(
 
     logger.info(
         "Contextual retrieval: %d/%d chunks enhanced with document context",
-        successes, len(chunks),
+        successes,
+        len(chunks),
     )
     return contextualized

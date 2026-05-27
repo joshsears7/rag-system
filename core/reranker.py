@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
 
@@ -76,10 +76,7 @@ def llm_rerank(
         return results
 
     # Build numbered candidate list
-    passages = "\n\n".join(
-        f"[{i+1}] {r.chunk_text[:400]}"
-        for i, r in enumerate(results)
-    )
+    passages = "\n\n".join(f"[{i + 1}] {r.chunk_text[:400]}" for i, r in enumerate(results))
 
     prompt = (
         f"I will give you {len(results)} text passages and a question. "
@@ -186,7 +183,7 @@ def colbert_lite_score(
     if not query_tokens or not doc_tokens:
         return 0.0
 
-    q_embs = np.array(token_embeddings(query_tokens))   # (Q, D)
+    q_embs = np.array(token_embeddings(query_tokens))  # (Q, D)
     d_embs = np.array(token_embeddings(doc_tokens[:128]))  # (T, D) — cap doc tokens
 
     # MaxSim: for each query token, max cosine similarity over all doc tokens

@@ -38,10 +38,9 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass, field
-from typing import Callable
+from collections.abc import Callable
+from dataclasses import dataclass
 
-from config import settings
 from models import QueryMode, QueryRequest, RetrievalContext, RetrievalResult
 
 logger = logging.getLogger(__name__)
@@ -73,9 +72,7 @@ RETRIEVAL_TOOLS = {
     ),
 }
 
-_TOOL_DESCRIPTIONS = "\n".join(
-    f"  {name}: {desc}" for name, desc in RETRIEVAL_TOOLS.items()
-)
+_TOOL_DESCRIPTIONS = "\n".join(f"  {name}: {desc}" for name, desc in RETRIEVAL_TOOLS.items())
 
 
 # ── Data models ───────────────────────────────────────────────────────────────
@@ -152,8 +149,8 @@ def _execute_tool(
     mode_map = {
         "keyword_search": QueryMode.SPARSE,
         "semantic_search": QueryMode.DENSE,
-        "hybrid_search":   QueryMode.HYBRID,
-        "read_section":    QueryMode.HYBRID,   # filter by source in post-process
+        "hybrid_search": QueryMode.HYBRID,
+        "read_section": QueryMode.HYBRID,  # filter by source in post-process
     }
     mode = mode_map.get(tool, QueryMode.HYBRID)
 
@@ -260,7 +257,10 @@ def run_arag(
 
         logger.info(
             "A-RAG step %d: tool=%s query=%r reasoning=%s",
-            step_num, tool, query[:60], reasoning[:60],
+            step_num,
+            tool,
+            query[:60],
+            reasoning[:60],
         )
 
         if tool == "generate":
@@ -285,14 +285,16 @@ def run_arag(
         tools_used.append(tool)
 
         step_ms = (time.perf_counter() - t_step) * 1000
-        steps.append(ARAGStep(
-            step=step_num,
-            tool_chosen=tool,
-            query=query,
-            reasoning=reasoning,
-            retrieved=new_chunks,
-            latency_ms=step_ms,
-        ))
+        steps.append(
+            ARAGStep(
+                step=step_num,
+                tool_chosen=tool,
+                query=query,
+                reasoning=reasoning,
+                retrieved=new_chunks,
+                latency_ms=step_ms,
+            )
+        )
 
     # Generate final answer
     _ANSWER_SYSTEM = (

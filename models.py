@@ -7,12 +7,11 @@ and the evaluation harness — single source of truth.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
-
+from pydantic import BaseModel, Field, model_validator
 
 # ── Enums ─────────────────────────────────────────────────────────────────────
 
@@ -31,9 +30,9 @@ class DocumentType(str, Enum):
 class QueryMode(str, Enum):
     """Retrieval strategy modes."""
 
-    DENSE = "dense"          # pure vector search
-    SPARSE = "sparse"        # pure BM25
-    HYBRID = "hybrid"        # dense + BM25 with RRF fusion
+    DENSE = "dense"  # pure vector search
+    SPARSE = "sparse"  # pure BM25
+    HYBRID = "hybrid"  # dense + BM25 with RRF fusion
 
 
 # ── Chunk / Document Models ───────────────────────────────────────────────────
@@ -46,11 +45,13 @@ class ChunkMetadata(BaseModel):
     doc_type: DocumentType = Field(default=DocumentType.UNKNOWN)
     page_number: int | None = Field(default=None, description="PDF page number (1-indexed)")
     chunk_index: int = Field(..., ge=0, description="Position of chunk within its source document")
-    timestamp_ingested: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp_ingested: datetime = Field(default_factory=lambda: datetime.now(UTC))
     word_count: int = Field(..., ge=0)
     char_count: int = Field(..., ge=0)
     content_hash: str = Field(..., description="SHA-256 of chunk text for deduplication")
-    section_title: str | None = Field(default=None, description="Nearest heading above this chunk (if detectable)")
+    section_title: str | None = Field(
+        default=None, description="Nearest heading above this chunk (if detectable)"
+    )
 
 
 class DocumentChunk(BaseModel):
@@ -74,7 +75,9 @@ class IngestRequest(BaseModel):
 
     file_path: str = Field(..., description="Absolute or relative path to file, or a URL")
     collection: str = Field(default="default", min_length=1, max_length=64)
-    overwrite: bool = Field(default=False, description="Re-ingest even if chunk hash already exists")
+    overwrite: bool = Field(
+        default=False, description="Re-ingest even if chunk hash already exists"
+    )
 
 
 class IngestResult(BaseModel):
@@ -88,7 +91,7 @@ class IngestResult(BaseModel):
     elapsed_seconds: float = Field(ge=0.0)
 
     @model_validator(mode="after")
-    def check_totals(self) -> "IngestResult":
+    def check_totals(self) -> IngestResult:
         assert self.chunks_added + self.duplicates_skipped == self.total_chunks_processed
         return self
 
@@ -102,7 +105,9 @@ class RetrievalResult(BaseModel):
     chunk_text: str
     source: str = Field(..., description="Source filename or URL")
     similarity_score: float = Field(..., ge=0.0, le=1.0)
-    rerank_score: float | None = Field(default=None, description="Cross-encoder score (higher = more relevant)")
+    rerank_score: float | None = Field(
+        default=None, description="Cross-encoder score (higher = more relevant)"
+    )
     chunk_index: int
     page_number: int | None = None
     section_title: str | None = None
@@ -115,9 +120,13 @@ class RetrievalContext(BaseModel):
     query: str
     results: list[RetrievalResult] = Field(default_factory=list)
     query_mode: QueryMode = QueryMode.HYBRID
-    retrieved_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
-    expanded_queries: list[str] = Field(default_factory=list, description="Multi-query expansions used")
-    hyde_hypothesis: str | None = Field(default=None, description="HyDE hypothetical document if used")
+    retrieved_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    expanded_queries: list[str] = Field(
+        default_factory=list, description="Multi-query expansions used"
+    )
+    hyde_hypothesis: str | None = Field(
+        default=None, description="HyDE hypothetical document if used"
+    )
 
     @property
     def is_empty(self) -> bool:
@@ -182,7 +191,7 @@ class CollectionListResponse(BaseModel):
     total: int = Field(ge=0)
 
     @model_validator(mode="after")
-    def set_total(self) -> "CollectionListResponse":
+    def set_total(self) -> CollectionListResponse:
         self.total = len(self.collections)
         return self
 
@@ -203,7 +212,9 @@ class EvalSample(BaseModel):
 
     question: str
     expected_answer: str
-    relevant_sources: list[str] = Field(default_factory=list, description="Filenames that should appear in top-k")
+    relevant_sources: list[str] = Field(
+        default_factory=list, description="Filenames that should appear in top-k"
+    )
     collection: str = Field(default="default")
 
 
@@ -215,9 +226,15 @@ class EvalResult(BaseModel):
     expected_answer: str
     sources_retrieved: list[str]
     relevant_sources: list[str]
-    recall_at_k: float = Field(ge=0.0, le=1.0, description="Fraction of relevant sources found in top-k")
-    faithfulness_score: float = Field(ge=1.0, le=5.0, description="LLM-judged faithfulness score (1-5)")
-    answer_relevancy: float = Field(ge=0.0, le=1.0, description="Cosine similarity of answer embedding to question")
+    recall_at_k: float = Field(
+        ge=0.0, le=1.0, description="Fraction of relevant sources found in top-k"
+    )
+    faithfulness_score: float = Field(
+        ge=1.0, le=5.0, description="LLM-judged faithfulness score (1-5)"
+    )
+    answer_relevancy: float = Field(
+        ge=0.0, le=1.0, description="Cosine similarity of answer embedding to question"
+    )
     latency_ms: float = Field(ge=0.0)
 
 
@@ -241,7 +258,7 @@ class CacheEntry(BaseModel):
     question: str
     response: QueryResponse
     embedding: list[float]
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     hit_count: int = Field(default=0, ge=0)
 
 

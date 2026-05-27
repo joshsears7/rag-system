@@ -21,12 +21,14 @@ sys.path.insert(0, str(_root))
 
 _MARKER = Path("data/.demo_ingested")
 
+
 def _bootstrap() -> None:
     if _MARKER.exists():
         return
     print("First boot: ingesting sample documents for the demo…")
     try:
         from scripts.eval_setup import setup_eval_corpus
+
         setup_eval_corpus(collection="demo")
         _MARKER.parent.mkdir(parents=True, exist_ok=True)
         _MARKER.touch()
@@ -34,9 +36,10 @@ def _bootstrap() -> None:
     except Exception as e:
         print(f"Warning: could not ingest sample corpus: {e}")
 
+
 _bootstrap()
 
 # ── Launch the Streamlit demo ─────────────────────────────────────────────────
 
 _demo = _root / "demo.py"
-exec(open(_demo).read(), {"__file__": str(_demo)})
+exec(open(_demo).read(), {"__file__": str(_demo)})  # noqa: SIM115

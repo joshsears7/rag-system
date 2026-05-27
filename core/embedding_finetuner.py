@@ -33,11 +33,10 @@ Reference:
 
 from __future__ import annotations
 
-import json
 import logging
 import random
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +122,10 @@ def mine_hard_negatives(
     import numpy as np
 
     if len(pairs) < n_negatives + 1:
-        return [{**p, "negative": random.choice([q["positive"] for q in pairs if q != p] or [""])} for p in pairs]
+        return [
+            {**p, "negative": random.choice([q["positive"] for q in pairs if q != p] or [""])}
+            for p in pairs
+        ]
 
     positives = [p["positive"] for p in pairs]
     logger.info("Mining hard negatives from %d pairs…", len(pairs))
@@ -135,17 +137,23 @@ def mine_hard_negatives(
         for i, pair in enumerate(pairs):
             # Cosine similarities to all other positives
             q_emb = embeddings[i]
-            sims = embeddings @ q_emb / (np.linalg.norm(embeddings, axis=1) * np.linalg.norm(q_emb) + 1e-10)
+            sims = (
+                embeddings
+                @ q_emb
+                / (np.linalg.norm(embeddings, axis=1) * np.linalg.norm(q_emb) + 1e-10)
+            )
             sims[i] = -1  # exclude self
 
             # Top-K most similar = hard negatives
             hard_neg_indices = np.argsort(sims)[::-1][:n_negatives]
             for neg_idx in hard_neg_indices:
-                triplets.append({
-                    "anchor": pair["anchor"],
-                    "positive": pair["positive"],
-                    "negative": positives[neg_idx],
-                })
+                triplets.append(
+                    {
+                        "anchor": pair["anchor"],
+                        "positive": pair["positive"],
+                        "negative": positives[neg_idx],
+                    }
+                )
 
         logger.info("Mined %d triplets with hard negatives", len(triplets))
         return triplets
@@ -192,8 +200,7 @@ def finetune_embedding_model(
         Path to the saved fine-tuned model directory
     """
     try:
-        from sentence_transformers import SentenceTransformer, InputExample
-        from sentence_transformers import losses
+        from sentence_transformers import InputExample, SentenceTransformer, losses
         from torch.utils.data import DataLoader
     except ImportError as e:
         raise ImportError(
@@ -209,7 +216,10 @@ def finetune_embedding_model(
 
     logger.info(
         "Fine-tuning '%s' on %d pairs for %d epochs (lr=%.0e)…",
-        base_model, len(training_pairs), epochs, learning_rate,
+        base_model,
+        len(training_pairs),
+        epochs,
+        learning_rate,
     )
 
     model = SentenceTransformer(base_model)
@@ -219,16 +229,12 @@ def finetune_embedding_model(
     if has_negatives and not use_mnr_loss:
         # Triplet loss: (anchor, positive, negative)
         examples = [
-            InputExample(texts=[p["anchor"], p["positive"], p["negative"]])
-            for p in training_pairs
+            InputExample(texts=[p["anchor"], p["positive"], p["negative"]]) for p in training_pairs
         ]
         loss = losses.TripletLoss(model=model)
     else:
         # MNR loss: (anchor, positive) — in-batch negatives
-        examples = [
-            InputExample(texts=[p["anchor"], p["positive"]])
-            for p in training_pairs
-        ]
+        examples = [InputExample(texts=[p["anchor"], p["positive"]]) for p in training_pairs]
         loss = losses.MultipleNegativesRankingLoss(model=model)
 
     dataloader = DataLoader(examples, shuffle=True, batch_size=batch_size)
@@ -266,8 +272,8 @@ def evaluate_embedding_model(
         Dict with "baseline_mrr", "finetuned_mrr", "improvement" keys
     """
     try:
-        from sentence_transformers import SentenceTransformer
         import numpy as np
+        from sentence_transformers import SentenceTransformer
     except ImportError:
         return {"error": "sentence-transformers not installed"}
 
@@ -281,7 +287,7 @@ def evaluate_embedding_model(
         text_to_idx = {t: i for i, t in enumerate(all_texts)}
 
         mrr_total = 0.0
-        for i, (anchor_emb, pair) in enumerate(zip(anchor_embs, pairs)):
+        for _i, (anchor_emb, pair) in enumerate(zip(anchor_embs, pairs)):
             sims = corpus_embs @ anchor_emb
             ranked = np.argsort(sims)[::-1]
             correct_idx = text_to_idx[pair["positive"]]
@@ -332,6 +338,7 @@ def run_finetuning_pipeline(
     # Collect from feedback store
     if use_feedback:
         from core.feedback import get_feedback_store
+
         store = get_feedback_store()
         contrastive = store.mine_contrastive_pairs(collection_name)
         for cp in contrastive:
@@ -362,6 +369,7 @@ def run_finetuning_pipeline(
 
     # Fine-tune
     from config import settings
+
     model_path = finetune_embedding_model(
         training_pairs=triplets,
         base_model=settings.embedding_model,

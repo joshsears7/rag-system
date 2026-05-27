@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import statistics
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from rich.console import Console
 from rich.table import Table
@@ -50,6 +50,7 @@ def recall_at_k(retrieved_sources: list[str], relevant_sources: list[str]) -> fl
         return 1.0  # no ground truth = can't penalise
     # Normalize to basename so full paths match bare filenames
     import os
+
     retrieved_set = {os.path.basename(s).lower() for s in retrieved_sources}
     relevant_set = {os.path.basename(s).lower() for s in relevant_sources}
     hits = len(relevant_set & retrieved_set)
@@ -95,7 +96,9 @@ def faithfulness_score(
         score = float(raw.split()[0].rstrip(".,"))
         return max(1.0, min(5.0, score))
     except (ValueError, IndexError):
-        logger.warning("Could not parse faithfulness score from: '%s'", raw if "raw" in dir() else "?")
+        logger.warning(
+            "Could not parse faithfulness score from: '%s'", raw if "raw" in dir() else "?"
+        )
         return 3.0
 
 
@@ -113,6 +116,7 @@ def answer_relevancy_score(question: str, answer: str) -> float:
     embeddings = model.encode([question, answer], normalize_embeddings=True)
     q_emb, a_emb = embeddings[0], embeddings[1]
     import numpy as np
+
     return float(np.dot(q_emb, a_emb))
 
 
@@ -246,10 +250,18 @@ def run_evaluation(samples: list[EvalSample]) -> EvalSummary:
 
     summary = EvalSummary(
         total_samples=len(results),
-        mean_recall_at_k=round(statistics.mean(r.recall_at_k for r in results), 4) if results else 0.0,
-        mean_faithfulness=round(statistics.mean(r.faithfulness_score for r in results), 2) if results else 1.0,
-        mean_answer_relevancy=round(statistics.mean(r.answer_relevancy for r in results), 4) if results else 0.0,
-        mean_latency_ms=round(statistics.mean(r.latency_ms for r in results), 2) if results else 0.0,
+        mean_recall_at_k=round(statistics.mean(r.recall_at_k for r in results), 4)
+        if results
+        else 0.0,
+        mean_faithfulness=round(statistics.mean(r.faithfulness_score for r in results), 2)
+        if results
+        else 1.0,
+        mean_answer_relevancy=round(statistics.mean(r.answer_relevancy for r in results), 4)
+        if results
+        else 0.0,
+        mean_latency_ms=round(statistics.mean(r.latency_ms for r in results), 2)
+        if results
+        else 0.0,
         results=results,
     )
 
@@ -264,9 +276,17 @@ def print_eval_summary(summary: EvalSummary) -> None:
     agg_table.add_column("Score", justify="right")
     agg_table.add_column("Interpretation")
 
-    agg_table.add_row("Recall@K", f"{summary.mean_recall_at_k:.3f}", "Fraction of relevant sources retrieved")
-    agg_table.add_row("Faithfulness", f"{summary.mean_faithfulness:.2f}/5.0", "LLM-judged groundedness in context")
-    agg_table.add_row("Answer Relevancy", f"{summary.mean_answer_relevancy:.3f}", "Semantic alignment with question")
+    agg_table.add_row(
+        "Recall@K", f"{summary.mean_recall_at_k:.3f}", "Fraction of relevant sources retrieved"
+    )
+    agg_table.add_row(
+        "Faithfulness", f"{summary.mean_faithfulness:.2f}/5.0", "LLM-judged groundedness in context"
+    )
+    agg_table.add_row(
+        "Answer Relevancy",
+        f"{summary.mean_answer_relevancy:.3f}",
+        "Semantic alignment with question",
+    )
     agg_table.add_row("Avg Latency", f"{summary.mean_latency_ms:.0f}ms", "End-to-end response time")
     agg_table.add_row("Samples", str(summary.total_samples), "Total evaluated")
 
@@ -274,7 +294,9 @@ def print_eval_summary(summary: EvalSummary) -> None:
     console.print(agg_table)
 
     # Per-sample table
-    detail_table = Table(title="Per-Sample Results", show_header=True, header_style="bold blue", show_lines=True)
+    detail_table = Table(
+        title="Per-Sample Results", show_header=True, header_style="bold blue", show_lines=True
+    )
     detail_table.add_column("#", style="dim", width=4)
     detail_table.add_column("Question", max_width=40)
     detail_table.add_column("Recall@K", justify="right", width=10)
@@ -283,8 +305,14 @@ def print_eval_summary(summary: EvalSummary) -> None:
     detail_table.add_column("Latency", justify="right", width=10)
 
     for i, r in enumerate(summary.results, start=1):
-        faith_color = "green" if r.faithfulness_score >= 4 else ("yellow" if r.faithfulness_score >= 3 else "red")
-        recall_color = "green" if r.recall_at_k >= 0.8 else ("yellow" if r.recall_at_k >= 0.5 else "red")
+        faith_color = (
+            "green"
+            if r.faithfulness_score >= 4
+            else ("yellow" if r.faithfulness_score >= 3 else "red")
+        )
+        recall_color = (
+            "green" if r.recall_at_k >= 0.8 else ("yellow" if r.recall_at_k >= 0.5 else "red")
+        )
         detail_table.add_row(
             str(i),
             r.question[:40] + ("…" if len(r.question) > 40 else ""),
