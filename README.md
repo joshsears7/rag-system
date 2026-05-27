@@ -334,7 +334,7 @@ python3 scripts/benchmark_suite.py \
 
 ## Demo
 
-**[Live demo →](https://huggingface.co/spaces/joshuasears/rag-system)** *(Hugging Face Spaces — Claude backend)*
+**[Live demo →](https://huggingface.co/spaces/joshsears/rag-system)** *(Hugging Face Spaces — Claude backend)*
 
 Or run locally:
 
