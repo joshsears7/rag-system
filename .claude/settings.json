@@ -2,7 +2,11 @@
   "permissions": {
     "deny": [
       "Read(.env)",
+      "Read(./.env)",
+      "Read(**/.env)",
       "Read(.env.*)",
+      "Read(./.env.*)",
+      "Read(**/.env.*)",
       "Bash(cat .env*)",
       "Bash(cat */.env*)",
       "Bash(head .env*)",
@@ -17,7 +21,12 @@
       "Bash(strings .env*)",
       "Bash(xxd .env*)",
       "Bash(od .env*)",
-      "Bash(*.env*)"
+      "Bash(source .env*)",
+      "Bash(. .env*)",
+      "Bash(vi .env*)",
+      "Bash(vim .env*)",
+      "Bash(nano .env*)",
+      "Bash(emacs .env*)"
     ]
   },
   "env": {
