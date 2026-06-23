@@ -22,11 +22,17 @@
       "Bash(xxd .env*)",
       "Bash(od .env*)",
       "Bash(source .env*)",
+      "Bash(source */.env*)",
       "Bash(. .env*)",
+      "Bash(. */.env*)",
       "Bash(vi .env*)",
+      "Bash(vi */.env*)",
       "Bash(vim .env*)",
+      "Bash(vim */.env*)",
       "Bash(nano .env*)",
-      "Bash(emacs .env*)"
+      "Bash(nano */.env*)",
+      "Bash(emacs .env*)",
+      "Bash(emacs */.env*)"
     ]
   },
   "env": {
