@@ -28,6 +28,7 @@ from langchain_community.document_loaders import (
     PyPDFLoader,
 )
 from sentence_transformers import SentenceTransformer
+from urllib3.util import parse_url
 
 from config import settings
 from models import DocumentChunk, DocumentType, IngestResult
@@ -85,21 +86,52 @@ def get_or_create_collection(name: str) -> chromadb.Collection:
 # ── SSRF guard ───────────────────────────────────────────────────────────────
 
 
-def _assert_safe_url(url: str) -> None:
-    """Raise ValueError unless the URL is http(s) and every address its host resolves to is public."""
-    parsed = urlparse(url)
+def _check_ip(addr_str: str, url: str) -> None:
+    addr = ipaddress.ip_address(addr_str.split("%")[0])
+    if not addr.is_global or addr.is_multicast:
+        raise ValueError(
+            f"URL '{url}' resolves to a non-public address ({addr}) — request blocked."
+        )
+
+
+def _assert_safe_url(url: str) -> str:
+    """Return the URL as requests will send it, or raise ValueError unless every address its host resolves to is public."""
+    if any(c == "\\" or c.isspace() or ord(c) < 32 or ord(c) == 127 for c in url):
+        raise ValueError(f"URL contains disallowed characters: {url!r}")
+    # Validate the exact string requests sends, and require urllib3 (which opens the
+    # connection) and urllib.parse to agree on the host, so a parser differential can't
+    # pass one host to the check and connect to another.
+    prepared = requests.Request("GET", url).prepare().url or ""
+    parsed = urlparse(prepared)
+    u3 = parse_url(prepared)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"Only http(s) URLs with a hostname are allowed: {url!r}")
+    if parsed.username or parsed.password or u3.auth or "@" in parsed.netloc:
+        raise ValueError(f"URLs with credentials are not allowed: {url!r}")
+    if (u3.host or "").strip("[]").lower() != parsed.hostname.lower():
+        raise ValueError(f"Ambiguous URL host: {url!r}")
     try:
         infos = socket.getaddrinfo(parsed.hostname, parsed.port or None, proto=socket.IPPROTO_TCP)
     except (socket.gaierror, UnicodeError) as e:
         raise ValueError(f"Could not resolve hostname '{parsed.hostname}': {e}") from e
     for info in infos:
-        addr = ipaddress.ip_address(info[4][0].split("%")[0])
-        if not addr.is_global or addr.is_multicast:
-            raise ValueError(
-                f"URL '{url}' resolves to a non-public address ({addr}) — request blocked."
-            )
+        _check_ip(info[4][0], url)
+    return prepared
+
+
+def _check_peer(response: requests.Response, url: str) -> None:
+    # DNS can answer differently at connect time than at check time (rebinding), so the
+    # address actually connected to is re-checked before any body is read. Fails closed.
+    try:
+        peer = response.raw.connection.sock.getpeername()[0]
+    except AttributeError as e:
+        response.close()
+        raise ValueError(f"Could not verify connected address for '{url}'") from e
+    try:
+        _check_ip(peer, url)
+    except ValueError:
+        response.close()
+        raise
 
 
 _MAX_REDIRECTS = 5
@@ -133,12 +165,18 @@ def _load_url(url: str) -> list[tuple[str, int | None]]:
     current = url
     try:
         for _ in range(_MAX_REDIRECTS + 1):
-            _assert_safe_url(current)
+            current = _assert_safe_url(current)
             response = requests.get(
-                current, timeout=10, headers={"User-Agent": "RAGBot/1.0"}, allow_redirects=False
+                current,
+                timeout=10,
+                headers={"User-Agent": "RAGBot/1.0"},
+                allow_redirects=False,
+                stream=True,
             )
+            _check_peer(response, current)
             if not response.is_redirect:
                 break
+            response.close()
             current = requests.compat.urljoin(current, response.headers["Location"])
         else:
             raise ValueError(f"Too many redirects fetching '{url}'")
