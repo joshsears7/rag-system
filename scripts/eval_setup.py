@@ -136,7 +136,7 @@ QA_PAIRS = [
 ]
 
 
-def setup_eval_corpus() -> None:
+def setup_eval_corpus(collection: str = "eval_test") -> None:
     """Ingest the synthetic corpus into ChromaDB for CI evaluation."""
     print("Setting up evaluation corpus...")
 
@@ -154,7 +154,7 @@ def setup_eval_corpus() -> None:
             try:
                 result = ingest_document(
                     source=str(filepath),
-                    collection_name="eval_test",
+                    collection_name=collection,
                     overwrite=True,
                 )
                 print(f"  Ingested {doc['filename']}: {result.chunks_added} chunks")
