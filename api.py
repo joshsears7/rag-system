@@ -764,7 +764,7 @@ class RaptorIngestRequest(BaseModel):
     collection: str = Field(..., description="Source collection to build RAPTOR tree from")
     output_collection: str | None = Field(
         default=None,
-        description="Target collection for summaries (defaults to <collection>_raptor)",
+        description="Base name for the summaries collection; nodes are stored in <name>__raptor (defaults to <collection>)",
     )
     max_levels: int = Field(default=3, ge=1, le=5)
     cluster_size: int = Field(default=10, ge=3, le=50)
@@ -788,28 +788,30 @@ async def raptor_ingest(request: RaptorIngestRequest) -> RaptorIngestResponse:
     retrieval: specific facts, section summaries, and document-level overviews.
     """
     from core.generation import get_backend
-    from core.raptor import build_raptor_tree, ingest_raptor_tree
+    from core.raptor import build_raptor_tree_from_collection, store_raptor_tree
 
     backend = get_backend()
-    out_col = request.output_collection or f"{request.collection}_raptor"
+    # store_raptor_tree appends "__raptor", the suffix retrieve_from_raptor looks up
+    base = request.output_collection or request.collection
+    out_col = f"{base}__raptor"
 
     try:
-        tree = build_raptor_tree(
-            collection_name=request.collection,
-            llm_fn=backend.complete_raw,
+        tree = build_raptor_tree_from_collection(
+            request.collection,
+            backend.complete_raw,
             max_levels=request.max_levels,
             cluster_size=request.cluster_size,
         )
-        stored = ingest_raptor_tree(tree, out_col)
+        stored = store_raptor_tree(tree, base, source=request.collection)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
     return RaptorIngestResponse(
         source_collection=request.collection,
         raptor_collection=out_col,
-        levels_built=len(tree.levels),
-        summaries_stored=stored,
-        total_nodes=sum(len(nodes) for nodes in tree.levels.values()),
+        levels_built=tree.max_level + 1,
+        summaries_stored=len(tree.all_nodes) - len(tree.leaves),
+        total_nodes=stored,
     )
 
 

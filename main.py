@@ -813,7 +813,7 @@ def raptor_ingest(
     """
     from core.generation import get_backend
     from core.ingestion import ingest_document
-    from core.raptor import build_raptor_tree, ingest_raptor_tree
+    from core.raptor import build_raptor_tree_from_collection, store_raptor_tree
 
     _print_header("RAPTOR ingestion")
     console.print(
@@ -833,24 +833,25 @@ def raptor_ingest(
             raise typer.Exit(1) from e
 
         prog.update(task, description="Building RAPTOR tree…")
-        tree = build_raptor_tree(
-            collection_name=collection,
-            llm_fn=backend.complete_raw,
+        tree = build_raptor_tree_from_collection(
+            collection,
+            backend.complete_raw,
             max_levels=max_levels,
             cluster_size=cluster_size,
         )
 
         prog.update(task, description="Ingesting tree summaries…")
-        tree_collection = f"{collection}_raptor"
-        stored = ingest_raptor_tree(tree, tree_collection)
+        # store_raptor_tree and retrieve_from_raptor both use the "__raptor" suffix
+        tree_collection = f"{collection}__raptor"
+        stored = store_raptor_tree(tree, collection, source=path)
         prog.update(task, completed=True)
 
     console.print(
         Panel(
             f"[green]✓[/green] Base chunks:       [bold]{base_result.chunks_added}[/bold]\n"
-            f"[cyan]✓[/cyan] RAPTOR levels:      [bold]{len(tree.levels)}[/bold]\n"
-            f"[cyan]✓[/cyan] Summary chunks:     [bold]{stored}[/bold] → [yellow]{tree_collection}[/yellow]\n"
-            f"[dim]∑[/dim] Total nodes:        [bold]{sum(len(nodes) for nodes in tree.levels.values())}[/bold]",
+            f"[cyan]✓[/cyan] RAPTOR levels:      [bold]{tree.max_level + 1}[/bold]\n"
+            f"[cyan]✓[/cyan] Summary chunks:     [bold]{len(tree.all_nodes) - len(tree.leaves)}[/bold] → [yellow]{tree_collection}[/yellow]\n"
+            f"[dim]∑[/dim] Nodes stored:       [bold]{stored}[/bold]",
             title="[bold green]RAPTOR Ingestion Complete[/bold green]",
             border_style="green",
         )

@@ -292,6 +292,30 @@ def build_raptor_tree(
 # ── ChromaDB storage integration ──────────────────────────────────────────────
 
 
+def build_raptor_tree_from_collection(
+    collection_name: str,
+    llm_fn: Callable[[str], str],
+    max_levels: int = 3,
+    cluster_size: int = 3,
+) -> RaptorTree:
+    """Build a RAPTOR tree from the chunks and embeddings already stored in a collection."""
+    from core.ingestion import embed_texts, get_or_create_collection
+
+    data = get_or_create_collection(collection_name).get(include=["documents", "embeddings"])
+    docs = data.get("documents") or []
+    embs = data.get("embeddings")
+    if not docs or embs is None or len(embs) == 0:
+        raise ValueError(f"collection {collection_name!r} has no stored chunks to build a tree from")
+    return build_raptor_tree(
+        docs,
+        [list(map(float, e)) for e in embs],
+        llm_fn,
+        embed_texts,
+        max_levels=max_levels,
+        min_cluster_size=cluster_size,
+    )
+
+
 def store_raptor_tree(
     tree: RaptorTree,
     collection_name: str,
