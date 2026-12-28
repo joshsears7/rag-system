@@ -154,6 +154,7 @@ class TestDocumentLoading:
 
         mock_get.return_value = MagicMock(
             status_code=200,
+            is_redirect=False,
             text="<html><body><p>Hello from the web!</p></body></html>",
         )
         mock_get.return_value.raise_for_status = MagicMock()

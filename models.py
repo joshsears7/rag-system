@@ -258,6 +258,9 @@ class CacheEntry(BaseModel):
     question: str
     response: QueryResponse
     embedding: list[float]
+    collection: str = Field(
+        default="default", description="Collection this entry was retrieved from"
+    )
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     hit_count: int = Field(default=0, ge=0)
 

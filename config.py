@@ -265,6 +265,12 @@ class Settings(BaseSettings):
         description="Max community summaries to include in LightRAG high-level retrieval",
     )
 
+    # ── API Authentication ────────────────────────────────────────────────────
+    api_key: str = Field(
+        default="",
+        description="Shared API key for mutating endpoints. Empty = auth disabled (dev mode). Set via API_KEY env var.",
+    )
+
     # ── Logging ───────────────────────────────────────────────────────────────
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = Field(
         default="INFO", description="Logging level"

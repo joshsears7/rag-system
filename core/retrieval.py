@@ -78,26 +78,45 @@ class SemanticCache:
         denom = np.linalg.norm(va) * np.linalg.norm(vb)
         return float(np.dot(va, vb) / denom) if denom > 0 else 0.0
 
-    def get(self, query: str, query_embedding: list[float]) -> CacheEntry | None:
-        """Return cached entry if a semantically similar query exists."""
+    def get(
+        self, query: str, query_embedding: list[float], collection: str = "default"
+    ) -> CacheEntry | None:
+        """Return cached entry if a semantically similar query exists in the same collection."""
         best_score, best_entry = 0.0, None
         for entry in self._entries:
+            if entry.collection != collection:
+                continue
             score = self._cosine_sim(query_embedding, entry.embedding)
             if score > best_score:
                 best_score, best_entry = score, entry
         if best_score >= self.threshold and best_entry is not None:
             best_entry.hit_count += 1
-            logger.debug("Cache HIT (score=%.4f) for query: '%s'", best_score, query[:60])
+            logger.debug(
+                "Cache HIT (score=%.4f, collection=%s) for query: '%s'",
+                best_score,
+                collection,
+                query[:60],
+            )
             return best_entry
         return None
 
-    def put(self, query: str, response: QueryResponse, embedding: list[float]) -> None:  # type: ignore[name-defined]  # noqa: F821
+    def put(
+        self,
+        query: str,
+        response: QueryResponse,  # type: ignore[name-defined]  # noqa: F821
+        embedding: list[float],
+        collection: str = "default",
+    ) -> None:  # type: ignore[name-defined]  # noqa: F821
         """Store a new cache entry, evicting LRU (by hit_count) if at capacity."""
         if len(self._entries) >= self.max_size:
             # O(n) scan to find the min-hit entry — avoids O(n log n) sort on every insert
             min_idx = min(range(len(self._entries)), key=lambda i: self._entries[i].hit_count)
             self._entries.pop(min_idx)
-        self._entries.append(CacheEntry(question=query, response=response, embedding=embedding))
+        self._entries.append(
+            CacheEntry(
+                question=query, response=response, embedding=embedding, collection=collection
+            )
+        )
 
     def clear(self) -> None:
         self._entries.clear()

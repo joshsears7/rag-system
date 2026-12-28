@@ -35,10 +35,11 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Security
 from fastapi import Path as FastAPIPath
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
 from config import settings
@@ -54,6 +55,32 @@ from models import (
 from monitoring import instrument_app, log_ingest_event, log_query_event, record_query
 
 logger = logging.getLogger(__name__)
+
+
+# ── API key auth (optional — disabled when API_KEY env var is unset) ──────────
+
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+async def require_api_key(key: str | None = Security(_api_key_header)) -> None:
+    """Dependency: enforce API key on mutating endpoints when API_KEY is configured."""
+    if settings.api_key and key != settings.api_key:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key header.")
+
+
+def _check_local_path(src: str) -> None:
+    # Dotfiles/dirs (.env, .git) live under the working directory too, and ingesting one
+    # makes its contents answerable through /query.
+    resolved = Path(src).resolve()
+    allowed = Path(".").resolve()
+    if not resolved.is_relative_to(allowed):
+        raise HTTPException(
+            status_code=400, detail="file_path must be within the working directory or a URL"
+        )
+    if any(part.startswith(".") for part in resolved.relative_to(allowed).parts):
+        raise HTTPException(
+            status_code=400, detail="hidden files and directories cannot be ingested"
+        )
 
 
 # ── Lifespan ──────────────────────────────────────────────────────────────────
@@ -175,7 +202,12 @@ class IngestResultExtended(IngestResult):
     summary: str = Field(default="")
 
 
-@app.post("/ingest", response_model=IngestResultExtended, tags=["Ingestion"])
+@app.post(
+    "/ingest",
+    response_model=IngestResultExtended,
+    tags=["Ingestion"],
+    dependencies=[Depends(require_api_key)],
+)
 async def ingest(request: IngestRequestExtended) -> IngestResultExtended:
     """
     Ingest a document with optional document analysis and knowledge graph extraction.
@@ -185,15 +217,11 @@ async def ingest(request: IngestRequestExtended) -> IngestResultExtended:
     from core.graph_rag import extract_triples, get_knowledge_graph
     from core.ingestion import ingest_document, load_document
 
-    # Reject path traversal attempts on local file paths
+    # Reject path traversal attempts on local file paths.
+    # SSRF protection for URLs is handled inside ingestion._load_url().
     src = request.file_path
     if not src.startswith(("http://", "https://")):
-        resolved = Path(src).resolve()
-        allowed = Path(".").resolve()
-        if not str(resolved).startswith(str(allowed)):
-            raise HTTPException(
-                status_code=400, detail="file_path must be within the working directory or a URL"
-            )
+        _check_local_path(src)
 
     try:
         result = ingest_document(
@@ -308,15 +336,16 @@ async def query(request: QueryRequestExtended) -> QueryResponseExtended:
         request = request.model_copy(update={"collection": routed_to})
 
     # Conversation context
+    conversation_context = ""
     if request.session_id:
         session = get_or_create_session(request.session_id)
         # Resolve references ("it", "that") using conversation history
         resolved_q = session.resolve_references(request.question, backend.complete_raw)
         request = request.model_copy(update={"question": resolved_q})
-        session.build_context_prompt()
+        conversation_context = session.build_context_prompt()
 
     try:
-        response = answer_question(request)
+        response = answer_question(request, conversation_context=conversation_context)
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -539,8 +568,9 @@ async def chat(session_id: str, request: ChatRequest) -> ChatResponse:
     session = get_or_create_session(session_id)
     backend = get_backend()
 
-    # Resolve ambiguous references
+    # Resolve ambiguous references and capture conversation history for injection
     resolved_q = session.resolve_references(request.question, backend.complete_raw)
+    conversation_context = session.build_context_prompt()
 
     q_request = QueryRequest(
         question=resolved_q,
@@ -550,7 +580,7 @@ async def chat(session_id: str, request: ChatRequest) -> ChatResponse:
     )
 
     try:
-        response = answer_question(q_request)
+        response = answer_question(q_request, conversation_context=conversation_context)
     except RuntimeError as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -593,7 +623,7 @@ async def get_chat_history(session_id: str) -> dict:
     return session.to_dict()
 
 
-@app.delete("/chat/{session_id}", tags=["Conversation"])
+@app.delete("/chat/{session_id}", tags=["Conversation"], dependencies=[Depends(require_api_key)])
 async def clear_chat(session_id: str) -> dict:
     """Clear a conversation session's history."""
     from core.conversation import delete_session
@@ -622,7 +652,12 @@ async def list_collections() -> CollectionListResponse:
     return CollectionListResponse(collections=collections, total=len(collections))
 
 
-@app.delete("/collection/{name}", response_model=DeleteCollectionResponse, tags=["Collections"])
+@app.delete(
+    "/collection/{name}",
+    response_model=DeleteCollectionResponse,
+    tags=["Collections"],
+    dependencies=[Depends(require_api_key)],
+)
 async def delete_collection(name: str = FastAPIPath(..., min_length=1)) -> DeleteCollectionResponse:
     from core.ingestion import delete_collection as _delete
 
@@ -700,7 +735,7 @@ async def cache_stats() -> CacheStats:
     )
 
 
-@app.delete("/cache", tags=["System"])
+@app.delete("/cache", tags=["System"], dependencies=[Depends(require_api_key)])
 async def clear_cache() -> dict:
     from core.retrieval import get_cache
 
@@ -733,7 +768,12 @@ class MultimodalIngestResponse(BaseModel):
     collection: str
 
 
-@app.post("/ingest/multimodal", response_model=MultimodalIngestResponse, tags=["Ingestion"])
+@app.post(
+    "/ingest/multimodal",
+    response_model=MultimodalIngestResponse,
+    tags=["Ingestion"],
+    dependencies=[Depends(require_api_key)],
+)
 async def ingest_multimodal(request: MultimodalIngestRequest) -> MultimodalIngestResponse:
     """
     Extract tables (as markdown) and figures (described via vision LLM) from a PDF
@@ -743,6 +783,7 @@ async def ingest_multimodal(request: MultimodalIngestRequest) -> MultimodalInges
     """
     from core.multimodal import ingest_pdf_multimodal
 
+    _check_local_path(request.pdf_path)
     try:
         summary = ingest_pdf_multimodal(
             pdf_path=request.pdf_path,
@@ -778,7 +819,12 @@ class RaptorIngestResponse(BaseModel):
     total_nodes: int
 
 
-@app.post("/raptor/ingest", response_model=RaptorIngestResponse, tags=["Ingestion"])
+@app.post(
+    "/raptor/ingest",
+    response_model=RaptorIngestResponse,
+    tags=["Ingestion"],
+    dependencies=[Depends(require_api_key)],
+)
 async def raptor_ingest(request: RaptorIngestRequest) -> RaptorIngestResponse:
     """
     Build a RAPTOR recursive tree from an existing collection.
@@ -915,7 +961,12 @@ class FeedbackResponse(BaseModel):
     recorded: bool
 
 
-@app.post("/feedback", response_model=FeedbackResponse, tags=["Feedback"])
+@app.post(
+    "/feedback",
+    response_model=FeedbackResponse,
+    tags=["Feedback"],
+    dependencies=[Depends(require_api_key)],
+)
 async def record_feedback(request: FeedbackRequest) -> FeedbackResponse:
     """
     Record user feedback on a RAG response.
@@ -1018,7 +1069,12 @@ class FinetuneResponse(BaseModel):
     improvement_pct: float
 
 
-@app.post("/finetune", response_model=FinetuneResponse, tags=["Training"])
+@app.post(
+    "/finetune",
+    response_model=FinetuneResponse,
+    tags=["Training"],
+    dependencies=[Depends(require_api_key)],
+)
 async def finetune_embeddings(request: FinetuneRequest) -> FinetuneResponse:
     """
     Fine-tune the embedding model on domain-specific data.
@@ -1181,7 +1237,12 @@ class SQLQueryResponse(BaseModel):
     database: str
 
 
-@app.post("/sql/query", response_model=SQLQueryResponse, tags=["SQL"])
+@app.post(
+    "/sql/query",
+    response_model=SQLQueryResponse,
+    tags=["SQL"],
+    dependencies=[Depends(require_api_key)],
+)
 async def sql_query(request: SQLQueryRequest) -> SQLQueryResponse:
     """
     Text-to-SQL: generate and execute a SQL query from natural language.
@@ -1206,7 +1267,7 @@ async def sql_schema(database: str | None = None) -> dict:
     return {"schema": get_schema(database), "database": get_db_url(database)}
 
 
-@app.post("/sql/setup-sample", tags=["SQL"])
+@app.post("/sql/setup-sample", tags=["SQL"], dependencies=[Depends(require_api_key)])
 async def sql_setup_sample() -> dict:
     """Create a sample SQLite database with products/customers/orders for demos."""
     from core.sql_retrieval import create_sample_db
@@ -1319,7 +1380,7 @@ async def observability_status() -> dict:
     return {"langfuse_enabled": is_enabled()}
 
 
-@app.post("/observability/score", tags=["System"])
+@app.post("/observability/score", tags=["System"], dependencies=[Depends(require_api_key)])
 async def score_trace_endpoint(trace_id: str, score: float, name: str = "user_feedback") -> dict:
     """Attach a user feedback score to a Langfuse trace (1.0=thumbs up, 0.0=thumbs down)."""
     from core.observability import score_trace

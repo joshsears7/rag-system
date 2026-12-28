@@ -13,9 +13,12 @@ Key design decisions:
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import socket
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import chromadb
 import requests
@@ -79,6 +82,29 @@ def get_or_create_collection(name: str) -> chromadb.Collection:
     return collection
 
 
+# ── SSRF guard ───────────────────────────────────────────────────────────────
+
+
+def _assert_safe_url(url: str) -> None:
+    """Raise ValueError unless the URL is http(s) and every address its host resolves to is public."""
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"Only http(s) URLs with a hostname are allowed: {url!r}")
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or None, proto=socket.IPPROTO_TCP)
+    except (socket.gaierror, UnicodeError) as e:
+        raise ValueError(f"Could not resolve hostname '{parsed.hostname}': {e}") from e
+    for info in infos:
+        addr = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not addr.is_global or addr.is_multicast:
+            raise ValueError(
+                f"URL '{url}' resolves to a non-public address ({addr}) — request blocked."
+            )
+
+
+_MAX_REDIRECTS = 5
+
+
 # ── Document loaders ──────────────────────────────────────────────────────────
 
 
@@ -102,8 +128,20 @@ def _load_url(url: str) -> list[tuple[str, int | None]]:
     Scrape a URL and return (text, page_number=None) tuples.
     Strips boilerplate using BeautifulSoup; respects a 10-second timeout.
     """
+    # Redirects are followed by hand so each hop is re-checked: a public URL that 302s to
+    # 169.254.169.254 or localhost would otherwise bypass the guard.
+    current = url
     try:
-        response = requests.get(url, timeout=10, headers={"User-Agent": "RAGBot/1.0"})
+        for _ in range(_MAX_REDIRECTS + 1):
+            _assert_safe_url(current)
+            response = requests.get(
+                current, timeout=10, headers={"User-Agent": "RAGBot/1.0"}, allow_redirects=False
+            )
+            if not response.is_redirect:
+                break
+            current = requests.compat.urljoin(current, response.headers["Location"])
+        else:
+            raise ValueError(f"Too many redirects fetching '{url}'")
         response.raise_for_status()
     except requests.RequestException as e:
         raise ValueError(f"Failed to fetch URL '{url}': {e}") from e

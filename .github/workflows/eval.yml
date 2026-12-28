@@ -116,11 +116,10 @@ jobs:
             --cov=models \
             --cov-report=term-missing \
             --cov-report=xml:coverage.xml \
-            -k "not integration and not slow" \
-            || true   # don't fail if tests dir is missing some
+            -k "not integration and not slow"
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238  # v4
         if: always()
         with:
           files: coverage.xml
