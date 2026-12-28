@@ -128,7 +128,8 @@ def contextualize_chunks(
 
                 def haiku_fn(prompt: str) -> str:
                     resp = _haiku_client.messages.create(
-                        model="claude-haiku-4-5-20251001",
+                        model="claude-haiku-5-5",
+                        thinking={"type": "disabled"},  # Haiku 5.5 thinks by default; callers read content[0].text
                         max_tokens=100,
                         system=_CONTEXT_SYSTEM,
                         messages=[{"role": "user", "content": prompt}],

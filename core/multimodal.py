@@ -227,7 +227,8 @@ def describe_image_with_claude(
         context_str = f"\n\nDocument context: {context[:300]}" if context else ""
 
         response = client.messages.create(
-            model="claude-haiku-4-5-20251001",  # use Haiku for cost efficiency
+            model="claude-haiku-5-5",
+            thinking={"type": "disabled"},  # Haiku 5.5 thinks by default; callers read content[0].text
             max_tokens=500,
             messages=[
                 {
