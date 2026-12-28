@@ -145,10 +145,10 @@ class TestDocumentLoading:
     def test_load_nonexistent_file_raises(self) -> None:
         from core.ingestion import load_document
 
-        with pytest.raises(ValueError, match="Failed to read file"):
+        with pytest.raises(ValueError, match="Not an existing local file"):
             load_document("/nonexistent/path/to/file.txt")
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_load_url(self, mock_get: MagicMock) -> None:
         from core.ingestion import load_document
 
@@ -158,7 +158,6 @@ class TestDocumentLoading:
             text="<html><body><p>Hello from the web!</p></body></html>",
         )
         mock_get.return_value.raise_for_status = MagicMock()
-        mock_get.return_value.raw.connection.sock.getpeername.return_value = ("93.184.215.14", 443)
 
         pages, doc_type = load_document("https://example.com")
         assert doc_type == DocumentType.URL

@@ -215,12 +215,13 @@ async def ingest(request: IngestRequestExtended) -> IngestResultExtended:
     """
     from core.document_processor import analyze_document
     from core.graph_rag import extract_triples, get_knowledge_graph
-    from core.ingestion import ingest_document, load_document
+    from core.ingestion import _detect_doc_type, ingest_document, load_document
+    from models import DocumentType
 
     # Reject path traversal attempts on local file paths.
     # SSRF protection for URLs is handled inside ingestion._load_url().
     src = request.file_path
-    if not src.startswith(("http://", "https://")):
+    if _detect_doc_type(src) is not DocumentType.URL:
         _check_local_path(src)
 
     try:

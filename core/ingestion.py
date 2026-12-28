@@ -27,7 +27,10 @@ from langchain_community.document_loaders import (
     Docx2txtLoader,
     PyPDFLoader,
 )
+from requests.adapters import HTTPAdapter
 from sentence_transformers import SentenceTransformer
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib3.util import parse_url
 
 from config import settings
@@ -119,19 +122,51 @@ def _assert_safe_url(url: str) -> str:
     return prepared
 
 
-def _check_peer(response: requests.Response, url: str) -> None:
-    # DNS can answer differently at connect time than at check time (rebinding), so the
-    # address actually connected to is re-checked before any body is read. Fails closed.
-    try:
-        peer = response.raw.connection.sock.getpeername()[0]
-    except AttributeError as e:
-        response.close()
-        raise ValueError(f"Could not verify connected address for '{url}'") from e
-    try:
-        _check_ip(peer, url)
-    except ValueError:
-        response.close()
-        raise
+class _PeerCheckMixin:
+    # Re-checks the address actually connected to, right after TCP connect and before TLS or
+    # any request bytes, so DNS that answers differently at connect time (rebinding) is caught.
+    def _new_conn(self):
+        sock = super()._new_conn()
+        try:
+            _check_ip(sock.getpeername()[0], str(self.host))
+        except Exception:
+            sock.close()
+            raise
+        return sock
+
+
+class _GuardedHTTPConnection(_PeerCheckMixin, HTTPConnection):
+    pass
+
+
+class _GuardedHTTPSConnection(_PeerCheckMixin, HTTPSConnection):
+    pass
+
+
+class _GuardedHTTPPool(HTTPConnectionPool):
+    ConnectionCls = _GuardedHTTPConnection
+
+
+class _GuardedHTTPSPool(HTTPSConnectionPool):
+    ConnectionCls = _GuardedHTTPSConnection
+
+
+class _GuardedAdapter(HTTPAdapter):
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {
+            "http": _GuardedHTTPPool,
+            "https": _GuardedHTTPSPool,
+        }
+
+
+def _guarded_session() -> requests.Session:
+    session = requests.Session()
+    session.trust_env = False  # env proxies would make the peer the proxy, defeating the check
+    adapter = _GuardedAdapter()
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
 
 
 _MAX_REDIRECTS = 5
@@ -163,17 +198,17 @@ def _load_url(url: str) -> list[tuple[str, int | None]]:
     # Redirects are followed by hand so each hop is re-checked: a public URL that 302s to
     # 169.254.169.254 or localhost would otherwise bypass the guard.
     current = url
+    session = _guarded_session()
     try:
         for _ in range(_MAX_REDIRECTS + 1):
             current = _assert_safe_url(current)
-            response = requests.get(
+            response = session.get(
                 current,
                 timeout=10,
                 headers={"User-Agent": "RAGBot/1.0"},
                 allow_redirects=False,
                 stream=True,
             )
-            _check_peer(response, current)
             if not response.is_redirect:
                 break
             response.close()
@@ -232,7 +267,18 @@ def load_document(source: str) -> tuple[list[tuple[str, int | None]], DocumentTy
         Tuple of (page_contents, doc_type) where page_contents is a list
         of (text, page_number) tuples.
     """
+    if source != source.strip() or any(ord(c) < 32 or ord(c) == 127 for c in source):
+        raise ValueError(
+            f"Source contains leading/trailing whitespace or control characters: {source!r}"
+        )
     doc_type = _detect_doc_type(source)
+    if doc_type is not DocumentType.URL:
+        # File loaders (PyPDFLoader) download URL-looking strings themselves, bypassing the
+        # SSRF guard, so anything not routed to _load_url must be an existing local file.
+        local = Path(source).resolve()
+        if not local.is_file():
+            raise ValueError(f"Not an existing local file: {source!r}")
+        source = str(local)
 
     dispatch = {
         DocumentType.PDF: _load_pdf,
