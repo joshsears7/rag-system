@@ -8,6 +8,7 @@ Supports multiple LLM backends: Ollama (default, free) and Claude (premium).
 from __future__ import annotations
 
 import logging
+import re
 from enum import Enum
 from pathlib import Path
 from typing import Literal
@@ -285,8 +286,14 @@ class Settings(BaseSettings):
     @field_validator("anthropic_api_key", "openai_api_key", mode="before")
     @classmethod
     def strip_key(cls, v: str) -> str:
-        """Strip whitespace/newlines that env vars sometimes carry from secrets managers."""
-        return v.strip() if isinstance(v, str) else v
+        # Keys contain only [A-Za-z0-9_-]. A pasted secret carried an invisible DEL
+        # character, which made every request a bare HTTP 400 with no error message;
+        # quotes, whitespace and a pasted "NAME=" prefix break it the same way.
+        if not isinstance(v, str):
+            return v
+        cleaned = re.sub(r"[^A-Za-z0-9_\-]", "", v)
+        start = cleaned.find("sk-")
+        return cleaned[start:] if start > 0 else cleaned
 
     def validate_backend_credentials(self) -> None:
         """
