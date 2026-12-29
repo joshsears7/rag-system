@@ -52,7 +52,8 @@ class Settings(BaseSettings):
     anthropic_api_key: str = Field(
         default="", description="Anthropic API key (required for claude backend)"
     )
-    claude_model: str = Field(default="claude-sonnet-4-6", description="Claude model ID")
+    # claude-sonnet-4-6 retires no sooner than 2027-02-17 (legacy as of 2026-12)
+    claude_model: str = Field(default="claude-sonnet-5-6", description="Claude model ID")
 
     # ── OpenAI (optional) ─────────────────────────────────────────────────────
     openai_api_key: str = Field(

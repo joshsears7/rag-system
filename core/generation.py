@@ -3,7 +3,7 @@ Generation layer — model-agnostic LLM interface.
 
 Supports three backends, switchable via LLM_BACKEND env var:
   - ollama  : free local inference (llama3.2, mistral, etc.) — DEFAULT
-  - claude  : Anthropic claude-sonnet-4-6 — premium quality
+  - claude  : Anthropic claude-sonnet-5-6 — premium quality
   - openai  : OpenAI GPT models — alternative paid option
 
 Architecture:
@@ -16,6 +16,7 @@ Architecture:
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from collections.abc import Iterator
 from typing import Protocol
@@ -157,11 +158,20 @@ class OllamaBackend:
 # ── Claude backend (Anthropic, premium) ──────────────────────────────────────
 
 
+def _is_5x(model: str) -> bool:
+    return bool(re.match(r"claude-(sonnet|opus|haiku|fable|mythos)-5", model))
+
+
+def _text_of(msg) -> str:
+    # Replies can open with thinking blocks; content[0] is not always the text.
+    return "".join(b.text for b in (msg.content or []) if getattr(b, "type", "") == "text")
+
+
 class ClaudeBackend:
     """
     Anthropic Claude backend using the official SDK.
 
-    Model: claude-sonnet-4-6 (configurable via CLAUDE_MODEL env var)
+    Model: claude-sonnet-5-6 (configurable via CLAUDE_MODEL env var)
     Requires ANTHROPIC_API_KEY in .env
     """
 
@@ -171,9 +181,16 @@ class ClaudeBackend:
 
             self._client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
             self.model = settings.claude_model
-            logger.info("Claude backend initialized (model: %s)", self.model)
+            logger.info("Claude backend initialized (model: {})", self.model)
         except ImportError as e:
             raise ImportError("anthropic package not installed. Run: pip install anthropic") from e
+
+    def _model_kwargs(self) -> dict:
+        # 5.x models reject temperature (400) and always think; thinking shares max_tokens,
+        # so effort is kept low for these short grounded answers.
+        if _is_5x(self.model):
+            return {"extra_body": {"output_config": {"effort": "low"}}}
+        return {"temperature": settings.temperature}
 
     def complete(self, system_prompt: str, user_prompt: str) -> tuple[str, int, str]:
         import anthropic
@@ -182,7 +199,7 @@ class ClaudeBackend:
             msg = self._client.messages.create(
                 model=self.model,
                 max_tokens=settings.max_tokens,
-                temperature=settings.temperature,
+                **self._model_kwargs(),
                 system=[
                     {
                         "type": "text",
@@ -192,7 +209,7 @@ class ClaudeBackend:
                 ],
                 messages=[{"role": "user", "content": user_prompt}],
             )
-            text = msg.content[0].text if msg.content else ""
+            text = _text_of(msg)
             cache_read = getattr(msg.usage, "cache_read_input_tokens", 0)
             tokens = msg.usage.input_tokens + msg.usage.output_tokens
             if cache_read:
@@ -218,7 +235,7 @@ class ClaudeBackend:
             with self._client.messages.stream(
                 model=self.model,
                 max_tokens=settings.max_tokens,
-                temperature=settings.temperature,
+                **self._model_kwargs(),
                 system=[
                     {
                         "type": "text",
@@ -718,7 +735,7 @@ def answer_structured(
                 system=system,
                 messages=[{"role": "user", "content": user_prompt}],
             )
-            raw = msg.content[0].text.strip()
+            raw = _text_of(msg).strip()
             # Strip markdown fences if present
             import re
 

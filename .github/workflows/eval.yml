@@ -50,7 +50,7 @@ concurrency:
 env:
   PYTHON_VERSION: "3.11"
   LLM_BACKEND: "claude"
-  CLAUDE_MODEL: "claude-sonnet-4-6"
+  CLAUDE_MODEL: "claude-sonnet-5-6"
   MIN_FAITHFULNESS: ${{ github.event.inputs.min_faithfulness || '2.5' }}
   MIN_RECALL: ${{ github.event.inputs.min_recall || '0.5' }}
   MIN_RELEVANCY: "0.5"
@@ -182,7 +182,7 @@ jobs:
           python3 scripts/eval_setup.py
         env:
           LLM_BACKEND: claude
-          CLAUDE_MODEL: claude-sonnet-4-6
+          CLAUDE_MODEL: claude-sonnet-5-6
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CHROMA_PERSIST_DIR: /tmp/rag_eval_db
         continue-on-error: true
@@ -197,7 +197,7 @@ jobs:
             --min-relevancy ${{ env.MIN_RELEVANCY }}
         env:
           LLM_BACKEND: claude
-          CLAUDE_MODEL: claude-sonnet-4-6
+          CLAUDE_MODEL: claude-sonnet-5-6
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CHROMA_PERSIST_DIR: /tmp/rag_eval_db
           ENABLE_CACHE: "false"
