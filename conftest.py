@@ -25,3 +25,12 @@ def _isolate_audit_log(tmp_path, monkeypatch):
     import core.security
 
     monkeypatch.setattr(core.security, "AUDIT_LOG_PATH", tmp_path / "audit_log.jsonl")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_knowledge_hub(tmp_path, monkeypatch):
+    # ingestion tests posted collection_stats for test_* collections into the real
+    # data/knowledge_hub.db, which router.auto_register reads (found 2026-12-29)
+    import knowledge_hub
+
+    monkeypatch.setattr(knowledge_hub, "DB_PATH", tmp_path / "knowledge_hub.db")
