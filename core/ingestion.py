@@ -523,6 +523,24 @@ def ingest_document(
         except Exception:
             pass  # non-fatal — old index will still work, just stale
 
+    # Publish fresh stats so router and health_checks can read chunk count without
+    # re-opening ChromaDB (the count we have here is exact for this ingest).
+    try:
+        import knowledge_hub
+
+        knowledge_hub.post(
+            "collection_stats",
+            collection_name,
+            {
+                "document_count": collection.count(),
+                "embedding_model": settings.embedding_model,
+                "collection": collection_name,
+            },
+            posted_by="core/ingestion.py",
+        )
+    except Exception as _hub_err:
+        logger.debug("knowledge_hub post failed (non-fatal): %s", _hub_err)
+
     return IngestResult(
         collection=collection_name,
         source=source,

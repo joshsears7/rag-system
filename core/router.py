@@ -161,6 +161,20 @@ class QueryRouter:
                 self.profiles[name] = CollectionProfile(
                     name, f"Knowledge base: {name.replace('_', ' ')}"
                 )
+        # Annotate profiles with chunk counts from the hub when available; avoids a
+        # second ChromaDB query in the common case where ingest just ran.
+        try:
+            import knowledge_hub
+
+            for name, profile in self.profiles.items():
+                stats = knowledge_hub.get("collection_stats", name)
+                if stats and stats.get("document_count", 0) > 0:
+                    profile.description = (
+                        f"Knowledge base: {name.replace('_', ' ')} "
+                        f"({stats['document_count']} chunks)"
+                    )
+        except Exception:
+            pass  # hub miss is fine — description falls back to the name alone
         logger.info("Router: auto-registered %d collections", len(self.profiles))
 
     def route(

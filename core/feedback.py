@@ -76,6 +76,9 @@ class FeedbackSummary(BaseModel):
     top_failing_queries: list[str]  # most downvoted questions
     top_helpful_sources: list[str]  # most upvoted sources
     top_failing_sources: list[str]  # most flagged as irrelevant
+    # Recent abstentions from the sufficient-context gate (via knowledge_hub).
+    # Helps distinguish "wrong answer" thumbs-down from "no answer" thumbs-down.
+    abstention_count: int = 0
 
 
 # ── SQLite storage ────────────────────────────────────────────────────────────
@@ -233,6 +236,20 @@ class FeedbackStore:
             ).fetchall()
             top_failing_sources = [r["source_feedback"] for r in failing_src_rows]
 
+        # Count recent abstentions from the sufficient-context gate so callers can tell
+        # "insufficient context" thumbs-down apart from "wrong answer" thumbs-down.
+        abstention_count = 0
+        try:
+            import knowledge_hub
+
+            verdicts = knowledge_hub.list_kind(
+                "sufficiency_verdict",
+                key_prefix=f"{collection}:" if collection else None,
+            )
+            abstention_count = sum(1 for v in verdicts if v.get("recommendation") == "abstain")
+        except Exception:
+            pass  # hub outage must never break feedback analytics
+
         return FeedbackSummary(
             total_feedback=total,
             thumbs_up=thumbs_up,
@@ -242,6 +259,7 @@ class FeedbackStore:
             top_failing_queries=top_failing,
             top_helpful_sources=top_helpful,
             top_failing_sources=top_failing_sources,
+            abstention_count=abstention_count,
         )
 
     def get_corrections(self, collection: str | None = None, limit: int = 100) -> list[dict]:

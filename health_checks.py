@@ -113,4 +113,89 @@ result = state.get("last_result")
 if result and not result.get("ok"):
     add("HIGH", "live demo", f"public demo failing a real question: {result.get('detail')}")
 
+# ── Registry / framework contract ─────────────────────────────────────────────
+# Fast, read-only checks run here so the daily auditor catches unregistered files
+# and broken hub wiring without running the full test suite.
+try:
+    import sys
+
+    sys.path.insert(0, ROOT)
+    import registry
+
+    # Every .py not in tests/, hf_space/, backups/, __pycache__ should be listed.
+    _infra = {"conftest.py", "core/__init__.py", "utils/__init__.py"}
+    _listed = set(registry.all_listed())
+    _skip_dirs = {"tests", "hf_space", "backups", "__pycache__"}
+    _py_files = []
+    for _root, _dirs, _files in os.walk(ROOT):
+        _dirs[:] = [d for d in _dirs if d not in _skip_dirs]
+        for _f in _files:
+            if _f.endswith(".py"):
+                _rel = os.path.relpath(os.path.join(_root, _f), ROOT)
+                if _rel not in _infra:
+                    _py_files.append(_rel)
+    _unregistered = set(_py_files) - _listed
+    _missing = _listed - set(_py_files) - set(registry.DORMANT)
+    if _unregistered:
+        add(
+            "HIGH",
+            "registry",
+            f"unregistered modules (add to registry.py): {sorted(_unregistered)}",
+        )
+    if _missing:
+        add("med", "registry", f"registry lists files that don't exist: {sorted(_missing)}")
+
+    # Hub kinds: check for recent postings and flag degraded eval quality.
+    # Uses knowledge_hub.get / knowledge_hub.list_kind so the TTL logic is shared.
+    try:
+        import knowledge_hub
+
+        # eval_summary: flag degraded faithfulness or recall per collection.
+        for _eval in knowledge_hub.list_kind("eval_summary"):
+            _col = _eval.get("collection", "?")
+            if _eval.get("mean_faithfulness", 5.0) < 2.0:
+                add(
+                    "HIGH",
+                    "eval_summary",
+                    f"collection '{_col}': faithfulness {_eval['mean_faithfulness']:.1f}/5 "
+                    f"(threshold 2.0) — re-run eval to confirm",
+                )
+            if _eval.get("mean_recall_at_k", 1.0) < 0.5:
+                add(
+                    "med",
+                    "eval_summary",
+                    f"collection '{_col}': recall@k {_eval['mean_recall_at_k']:.2f} "
+                    f"(threshold 0.50)",
+                )
+
+        # collection_stats: flag empty collections.
+        for _stat in knowledge_hub.list_kind("collection_stats"):
+            if _stat.get("document_count", 1) == 0:
+                add(
+                    "med",
+                    "collection_stats",
+                    f"collection '{_stat.get('collection', '?')}' has 0 chunks",
+                )
+
+        # sufficiency_verdict: flag sustained abstention rate (>50% over last 20 verdicts).
+        _verdicts = knowledge_hub.list_kind("sufficiency_verdict")
+        # list_kind returns all non-expired entries; take the 20 most recent by sort
+        _verdicts_sorted = sorted(_verdicts, key=lambda v: v.get("collection", ""), reverse=True)[
+            :20
+        ]
+        if len(_verdicts_sorted) >= 10:
+            _abstains = sum(1 for v in _verdicts_sorted if v.get("recommendation") == "abstain")
+            if _abstains / len(_verdicts_sorted) > 0.5:
+                add(
+                    "med",
+                    "sufficiency_verdict",
+                    f"high abstention rate: {_abstains}/{len(_verdicts_sorted)} recent queries "
+                    f"had insufficient context",
+                )
+    except Exception as _hub_err:
+        add("info", "knowledge_hub", f"hub checks skipped: {_hub_err}")
+
+except Exception as _reg_err:
+    add("med", "registry", f"registry checks failed: {_reg_err}")
+
 print(json.dumps(out))

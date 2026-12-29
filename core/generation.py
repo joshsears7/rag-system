@@ -15,6 +15,7 @@ Architecture:
 
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Iterator
 from typing import Protocol
@@ -532,6 +533,26 @@ def answer_question(request: QueryRequest, conversation_context: str = "") -> Qu
                 enable_self_rating=settings.sufficient_context_self_rating,
             )
             logger.debug("Sufficiency: %s (score=%.2f)", suf.recommendation, suf.overall_score)
+
+            # Publish to hub so feedback.py can distinguish thumbs-down on a real answer
+            # from thumbs-down on an abstention, without coupling feedback to generation.
+            try:
+                import knowledge_hub
+
+                q_hash = hashlib.md5(request.question.encode()).hexdigest()[:16]  # noqa: S324
+                knowledge_hub.post(
+                    "sufficiency_verdict",
+                    f"{request.collection}:{q_hash}",
+                    {
+                        "score": round(suf.overall_score, 3),
+                        "recommendation": suf.recommendation,
+                        "question_hash": q_hash,
+                        "collection": request.collection,
+                    },
+                    posted_by="core/generation.py",
+                )
+            except Exception as _hub_err:
+                logger.debug("knowledge_hub post failed (non-fatal): %s", _hub_err)
 
             # If abstaining, return immediately without calling LLM
             if suf.recommendation == "abstain":

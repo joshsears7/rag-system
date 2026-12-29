@@ -265,6 +265,27 @@ def run_evaluation(samples: list[EvalSample]) -> EvalSummary:
         results=results,
     )
 
+    # Publish so health_checks can flag degraded faithfulness without re-running eval.
+    collection_key = samples[0].collection if samples and samples[0].collection else "default"
+    try:
+        import knowledge_hub
+
+        knowledge_hub.post(
+            "eval_summary",
+            collection_key,
+            {
+                "total_samples": summary.total_samples,
+                "mean_recall_at_k": summary.mean_recall_at_k,
+                "mean_faithfulness": summary.mean_faithfulness,
+                "mean_answer_relevancy": summary.mean_answer_relevancy,
+                "mean_latency_ms": summary.mean_latency_ms,
+                "collection": collection_key,
+            },
+            posted_by="core/evaluation.py",
+        )
+    except Exception as _hub_err:
+        logger.warning("knowledge_hub post failed (non-fatal): %s", _hub_err)
+
     return summary
 
 
