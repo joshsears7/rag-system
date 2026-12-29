@@ -15,6 +15,7 @@ import time
 URL = "https://joshsears-rag-system.hf.space/"
 QUESTION = "What is HyDE in RAG systems?"
 EXPECT = ("hypothetical",)
+RETIRING_FROM = 1801440000  # 2027-02-01 UTC
 FAIL_MARKERS = ("Query failed", "don't have enough context", "sufficient context")
 
 
@@ -37,6 +38,7 @@ def probe(timeout_s: int = 200) -> dict:
                 time.sleep(2)
             time.sleep(2)
             main = page.locator('[data-testid="stMain"]').inner_text()
+            sidebar = page.locator('[data-testid="stSidebar"]').inner_text()
         finally:
             browser.close()
     answer = main[main.find("Answer") :][:1500] if "Answer" in main else main[-1500:]
@@ -45,6 +47,13 @@ def probe(timeout_s: int = 200) -> dict:
     if bad:
         line = next((ln for ln in answer.splitlines() if bad.lower() in ln.lower()), bad)
         return {"ok": False, "detail": line.strip()[:200]}
+    # Anthropic retires claude-sonnet-4-6 no sooner than 2027-02-17; a Space variable could
+    # still pin it after the code default moved to claude-sonnet-5-6.
+    if "claude-sonnet-4-6" in sidebar and time.time() >= RETIRING_FROM:
+        return {
+            "ok": False,
+            "detail": "demo still runs claude-sonnet-4-6 (retiring): set CLAUDE_MODEL=claude-sonnet-5-6 in the Space settings",
+        }
     if "<div" in main or "</div>" in main:
         return {"ok": False, "detail": "raw HTML visible on the page (a card failed to render)"}
     if not any(e in low for e in EXPECT):

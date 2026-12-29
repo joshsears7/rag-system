@@ -737,7 +737,8 @@ with st.sidebar:
                     st.session_state.pop("conv_memory", None)
                     st.session_state.pop("chat_history", None)
                     st.rerun()
-    st.caption(f"Backend: `{settings.llm_backend.value}`")
+    _model = f" · `{settings.claude_model}`" if settings.llm_backend.value == "claude" else ""
+    st.caption(f"Backend: `{settings.llm_backend.value}`{_model}")
     st.caption(f"Embedding: `{settings.embedding_model}`")
 
 
