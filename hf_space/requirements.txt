@@ -26,6 +26,8 @@ loguru==0.7.3
 
 # Numerics
 numpy==1.26.4
+# streamlit pulls pyarrow unpinned; pyarrow>=19 needs NumPy 2 and broke every query at runtime
+pyarrow==18.1.0
 pandas==2.2.3
 
 # Web search fallback (no-key)

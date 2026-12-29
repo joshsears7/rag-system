@@ -9,8 +9,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # Install Python deps (cached layer — split so model download layer is separate)
-COPY hf_space/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+# Full hashed lock (uv pip compile hf_space/requirements.txt): unpinned sub-dependencies
+# drifted between rebuilds and broke the live demo (pyarrow vs NumPy).
+COPY hf_space/requirements.lock ./requirements.lock
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
 # Pre-download models into the image so cold starts don't re-download them.
 # These layers are cached by Docker and reused on every container restart.
