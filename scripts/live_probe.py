@@ -36,6 +36,16 @@ def probe(timeout_s: int = 200) -> dict:
             time.sleep(3)
             while page.locator('[data-testid="stSpinner"]').count() and time.time() < deadline:
                 time.sleep(2)
+            # After a Space restart the answer streams in after the spinner clears: wait for
+            # the expected text or a failure marker instead of reading a half-rendered page.
+            while time.time() < deadline:
+                main = page.locator('[data-testid="stMain"]').inner_text()
+                low_main = main.lower()
+                if any(e in low_main for e in EXPECT) or any(
+                    m.lower() in low_main for m in FAIL_MARKERS
+                ):
+                    break
+                time.sleep(3)
             time.sleep(2)
             main = page.locator('[data-testid="stMain"]').inner_text()
             sidebar = page.locator('[data-testid="stSidebar"]').inner_text()
