@@ -361,7 +361,17 @@ _CALC_FUNCS = {
         "radians",
     )
 }
-_CALC_FUNCS.update({"abs": abs, "round": round, "min": min, "max": max})
+
+
+def _calc_round(x, ndigits=None):
+    if ndigits is None:
+        return round(x)
+    if not isinstance(ndigits, int) or abs(ndigits) > 100:
+        raise ValueError("ndigits out of range")
+    return round(x, ndigits)
+
+
+_CALC_FUNCS.update({"abs": abs, "round": _calc_round, "min": min, "max": max})
 _CALC_CONSTS = {"pi": math.pi, "e": math.e, "tau": math.tau, "inf": math.inf}
 _CALC_BINOPS = {
     ast.Add: operator.add,
@@ -396,7 +406,10 @@ def _calc_node(node):
         and node.func.id in _CALC_FUNCS
         and not node.keywords
     ):
-        return _CALC_FUNCS[node.func.id](*[_calc_node(a) for a in node.args])
+        value = _CALC_FUNCS[node.func.id](*[_calc_node(a) for a in node.args])
+        if isinstance(value, int) and value.bit_length() > 4096:
+            raise ValueError("result too large")
+        return value
     raise ValueError(f"unsupported expression element: {type(node).__name__}")
 
 

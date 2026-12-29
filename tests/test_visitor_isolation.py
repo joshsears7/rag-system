@@ -76,3 +76,10 @@ def test_calculate_rejects_expensive_expressions():
         "(10**999)*(10**999)*(10**999)*(10**999)*(10**999)",
     ):
         assert _tool_calculate(attack).startswith("Calculation error"), attack
+
+
+def test_calculate_round_is_bounded():
+    from core.agent import _tool_calculate
+
+    assert _tool_calculate("round(3.14159, 2)") == "Result: 3.14"
+    assert _tool_calculate("round(1, -999999999)").startswith("Calculation error")
