@@ -173,6 +173,21 @@ class TestBM25Index:
         results = index.query("What is HyDE?", top_k=5)
         assert results and results[0][0] == "h"
 
+    def test_strong_matches_ignore_stopword_only_hits(self) -> None:
+        from core.retrieval import BM25Index
+
+        docs = [
+            "the cat sat on the mat",
+            "HyDE embeds a hypothetical answer",
+            "dogs bark",
+            "fish swim",
+        ]
+        index = BM25Index(docs, ["c", "h", "d", "f"])
+        off_topic = index.query("what is the capital of the country", top_k=4)
+        assert index.strong_matches("what is the capital of the country", off_topic) == set()
+        on_topic = index.query("What is HyDE?", top_k=4)
+        assert index.strong_matches("What is HyDE?", on_topic) == {"h"}
+
 
 class TestHybridRetrievalKeywordMatch:
     """Regression: acronyms the embedding model scores below the dense floor were

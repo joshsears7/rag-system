@@ -124,7 +124,13 @@ class SufficientContextChecker:
         if not results:
             return 0.0
         t = threshold or settings.similarity_threshold
-        above = sum(1 for r in results if (r.similarity_score or 0.0) >= t)
+        # A distinctive exact keyword match is relevance evidence too: embeddings score
+        # acronyms/names low, and dense-only coverage made the demo abstain on "What is HyDE?".
+        above = sum(
+            1
+            for r in results
+            if (r.similarity_score or 0.0) >= t or (r.metadata or {}).get("keyword_match")
+        )
         return above / len(results)
 
     def _self_rate(

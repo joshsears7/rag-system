@@ -228,7 +228,9 @@ def describe_image_with_claude(
 
         response = client.messages.create(
             model="claude-haiku-5-5",
-            thinking={"type": "disabled"},  # Haiku 5.5 thinks by default; callers read content[0].text
+            thinking={
+                "type": "disabled"
+            },  # Haiku 5.5 thinks by default; callers read content[0].text
             max_tokens=500,
             messages=[
                 {
@@ -354,6 +356,9 @@ def ingest_multimodal_elements(
         )
 
     col.upsert(ids=ids, embeddings=embs, documents=docs, metadatas=metas)
+    from core.retrieval import invalidate_bm25_cache
+
+    invalidate_bm25_cache(collection_name)
     logger.info("Stored %d multi-modal elements in '%s'", len(ids), collection_name)
     return len(ids)
 

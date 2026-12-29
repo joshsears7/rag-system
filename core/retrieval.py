@@ -165,6 +165,62 @@ def get_cache() -> SemanticCache | None:
 
 
 _TOKEN_RE = re.compile(r"\w+")
+_STOPWORDS = frozenset(
+    [
+        "the",
+        "and",
+        "for",
+        "are",
+        "was",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "why",
+        "how",
+        "does",
+        "did",
+        "has",
+        "have",
+        "had",
+        "this",
+        "that",
+        "these",
+        "those",
+        "with",
+        "from",
+        "into",
+        "about",
+        "than",
+        "then",
+        "them",
+        "they",
+        "their",
+        "there",
+        "here",
+        "can",
+        "could",
+        "would",
+        "should",
+        "will",
+        "shall",
+        "may",
+        "might",
+        "must",
+        "not",
+        "you",
+        "your",
+        "our",
+        "its",
+        "his",
+        "her",
+        "she",
+        "him",
+    ]
+)
 
 
 def _tokenize(text: str) -> list[str]:
@@ -182,23 +238,30 @@ class BM25Index:
     this should be pre-computed and cached — see notes below.
     """
 
-    def __init__(
-        self,
-        docs: list[str],
-        ids: list[str],
-        metas: list[dict] | None = None,
-        embs: list[list[float]] | None = None,
-    ) -> None:
-        self.bm25 = BM25Okapi([_tokenize(doc) for doc in docs])
+    def __init__(self, docs: list[str], ids: list[str]) -> None:
+        tokenized = [_tokenize(doc) for doc in docs]
+        self.bm25 = BM25Okapi(tokenized)
         self.ids = ids
         self.docs = docs
-        self.metas = metas or [{} for _ in docs]
-        self.embs = embs or [[] for _ in docs]
-        self._pos = {doc_id: i for i, doc_id in enumerate(ids)}
+        self._tokens = {doc_id: set(toks) for doc_id, toks in zip(ids, tokenized)}
 
-    def lookup(self, doc_id: str) -> tuple[str, dict, list[float]]:
-        i = self._pos[doc_id]
-        return self.docs[i], self.metas[i], self.embs[i]
+    def strong_matches(self, query: str, hits: list[tuple[str, float]]) -> set[str]:
+        """Hits that rank near the top AND share a distinctive query term with the query.
+
+        The normalized score alone always admits the best hit, even one matching only
+        "the" or "what"; requiring a rare (positive-IDF), non-stopword term stops that."""
+        rare = {
+            t
+            for t in _tokenize(query)
+            if len(t) >= 3 and t not in _STOPWORDS and self.bm25.idf.get(t, 0) > 0
+        }
+        if not rare:
+            return set()
+        return {
+            doc_id
+            for doc_id, score in hits
+            if score >= 0.5 and rare & self._tokens.get(doc_id, set())
+        }
 
     def query(self, query: str, top_k: int) -> list[tuple[str, float]]:
         """Return (doc_id, normalized_score) pairs for top_k BM25 matches."""
@@ -222,17 +285,15 @@ def _build_bm25_index(collection_name: str) -> BM25Index | None:
         return _bm25_cache[collection_name]
     try:
         col = get_or_create_collection(collection_name)
-        result = col.get(include=["documents", "metadatas", "embeddings"])
+        result = col.get(include=["documents", "metadatas"])
         docs = result.get("documents") or []
         if not docs:
             return None
         metas = [m or {} for m in (result.get("metadatas") or [{}] * len(docs))]
-        raw_embs = result.get("embeddings")
-        embs = [list(e) for e in raw_embs] if raw_embs is not None else None
         # Keyed like dense results (content_hash), not by Chroma id: with Chroma ids no BM25
         # hit ever matched a dense candidate, so fusion silently dropped all of them.
         ids = [m.get("content_hash", d[:32]) for d, m in zip(docs, metas)]
-        index = BM25Index(docs=docs, ids=ids, metas=metas, embs=embs)
+        index = BM25Index(docs=docs, ids=ids)
         _bm25_cache[collection_name] = index
         logger.debug("BM25 cache: built index for '%s' (%d docs)", collection_name, len(docs))
         return index
@@ -544,18 +605,35 @@ def retrieve(
     # ── 4. Sparse BM25 retrieval (if hybrid mode) ─────────────────────────────
     use_hybrid = (request.mode == QueryMode.HYBRID) and settings.use_hybrid_search
     bm25_ranking: list[tuple[str, float]] = []
+    # Strong keyword matches skip the dense-similarity floor: embeddings score acronyms,
+    # names and codes poorly, and the floor was discarding exact matches for them.
+    bm25_strong: set[str] = set()
 
     if use_hybrid:
         bm25_index = _build_bm25_index(request.collection)
         if bm25_index:
             bm25_hits = bm25_index.query(question, top_k=fetch_k)
             bm25_ranking = bm25_hits
-            for doc_id, _ in bm25_hits:
-                if doc_id not in raw_docs:
-                    raw_docs[doc_id] = bm25_index.lookup(doc_id)
-    # Strong keyword matches skip the dense-similarity floor: embeddings score acronyms,
-    # names and codes poorly, and the floor was discarding exact matches for them.
-    bm25_strong = {doc_id for doc_id, score in bm25_ranking if score >= 0.5}
+            bm25_strong = bm25_index.strong_matches(question, bm25_hits)
+            # Keyword-only hits are fetched from the live collection, never served from the
+            # cached index: a chunk deleted since the index was built (in this or another
+            # worker) must not come back.
+            missing = [doc_id for doc_id, _ in bm25_hits if doc_id not in raw_docs]
+            if missing:
+                live = get_or_create_collection(request.collection).get(
+                    where={"content_hash": {"$in": missing}},
+                    include=["documents", "metadatas", "embeddings"],
+                )
+                live_embs = live.get("embeddings")
+                for i, (doc, meta) in enumerate(
+                    zip(live.get("documents") or [], live.get("metadatas") or [])
+                ):
+                    emb = live_embs[i] if live_embs is not None else []
+                    raw_docs[(meta or {}).get("content_hash", doc[:32])] = (
+                        doc,
+                        meta or {},
+                        list(emb),
+                    )
 
     # ── 5. RRF fusion ─────────────────────────────────────────────────────────
     all_rankings = dense_rankings
@@ -598,7 +676,7 @@ def retrieve(
                 chunk_index=int(meta.get("chunk_index", 0)),
                 page_number=int(meta["page_number"]) if meta.get("page_number", -1) != -1 else None,
                 section_title=meta.get("section_title") or None,
-                metadata=dict(meta),
+                metadata={**meta, "keyword_match": doc_id in bm25_strong},
             )
         )
 

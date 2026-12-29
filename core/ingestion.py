@@ -607,9 +607,12 @@ def list_collections() -> list[dict]:
 
 def delete_collection(name: str) -> bool:
     """Delete a named collection. Returns True if deleted, False if not found."""
+    from core.retrieval import invalidate_bm25_cache
+
     client = get_chroma_client()
     try:
         client.delete_collection(name)
+        invalidate_bm25_cache(name)
         logger.info("Deleted collection '%s'", name)
         return True
     except ValueError:
