@@ -103,10 +103,6 @@ TOOLS = [
                     "type": "string",
                     "description": "Natural language description of what data to retrieve",
                 },
-                "database": {
-                    "type": "string",
-                    "description": "Database name or path (optional, uses default if omitted)",
-                },
             },
             "required": ["question"],
         },
@@ -189,6 +185,7 @@ def _execute_tool(
     collection: str,
     retrieve_fn: Callable | None = None,
     sql_fn: Callable | None = None,
+    lock_collection: bool = False,
 ) -> str:
     """
     Dispatch a tool call and return the result as a string.
@@ -207,7 +204,9 @@ def _execute_tool(
         if tool_name == "search_docs":
             return _tool_search_docs(
                 query=tool_input.get("query", ""),
-                collection=tool_input.get("collection", collection),
+                collection=collection
+                if lock_collection
+                else tool_input.get("collection", collection),
                 top_k=tool_input.get("top_k", 6),
                 retrieve_fn=retrieve_fn,
             )
@@ -219,9 +218,13 @@ def _execute_tool(
             )
 
         elif tool_name == "query_sql":
+            # The database is never model-chosen: a path or URL from the model would let a
+            # prompt read any SQLite file on the host.
+            if lock_collection:
+                return "query_sql is disabled here."
             return _tool_query_sql(
                 question=tool_input.get("question", ""),
-                database=tool_input.get("database"),
+                database=None,
                 sql_fn=sql_fn,
             )
 
@@ -235,7 +238,9 @@ def _execute_tool(
             return f"Current UTC date/time: {now.strftime('%Y-%m-%d %H:%M:%S UTC')}"
 
         elif tool_name == "summarize_collection":
-            return _tool_summarize_collection(tool_input.get("collection", collection))
+            return _tool_summarize_collection(
+                collection if lock_collection else tool_input.get("collection", collection)
+            )
 
         else:
             return f"Unknown tool: {tool_name}"
@@ -369,6 +374,7 @@ def run_agent(
     sql_fn: Callable | None = None,
     max_iterations: int = 8,
     model: str | None = None,
+    lock_collection: bool = False,
 ) -> AgentResult:
     """
     Run the agentic RAG loop using Claude's native tool_use API.
@@ -434,7 +440,7 @@ def run_agent(
                 model=model_id,
                 max_tokens=4096,
                 system=system_prompt,
-                tools=TOOLS,
+                tools=[t for t in TOOLS if t["name"] != "query_sql"] if lock_collection else TOOLS,
                 messages=messages,
             )
         except Exception as e:
@@ -492,6 +498,7 @@ def run_agent(
                 collection=collection,
                 retrieve_fn=retrieve_fn,
                 sql_fn=sql_fn,
+                lock_collection=lock_collection,
             )
             t_latency = (time.perf_counter() - t_start) * 1000
 

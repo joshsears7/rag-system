@@ -11,7 +11,7 @@ def test_brain_collection_is_per_thread():
         brain.set_collection(name)
         seen[name] = brain._brain_name()
 
-    threads = [threading.Thread(target=visitor, args=(f"v1-{i:08x}-brain",)) for i in range(4)]
+    threads = [threading.Thread(target=visitor, args=(f"v1-{i:032x}-brain",)) for i in range(4)]
     for t in threads:
         t.start()
     for t in threads:
@@ -25,3 +25,27 @@ def test_demo_has_no_shared_upload_collection_in_public_mode():
     assert 'collection_name="user_upload"' not in src
     assert 'collection="user_upload"' not in src
     assert 'UPLOAD_COLLECTION = f"{_VID}-upload" if PUBLIC_DEMO' in src
+
+
+def test_locked_agent_ignores_model_chosen_collection_and_sql():
+    from core import agent
+
+    seen = []
+
+    def fake_retrieve(req):
+        seen.append(req.collection)
+        raise RuntimeError("stop")
+
+    agent._execute_tool(
+        "search_docs",
+        {"query": "x", "collection": "v1-someone-else-upload"},
+        collection="mine",
+        retrieve_fn=fake_retrieve,
+        lock_collection=True,
+    )
+    assert seen == ["mine"]
+    out = agent._execute_tool(
+        "query_sql", {"question": "x", "database": "/etc/passwd"}, "mine", lock_collection=True
+    )
+    assert "disabled" in out
+    assert all("database" not in t["input_schema"]["properties"] for t in agent.TOOLS)

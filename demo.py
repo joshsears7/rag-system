@@ -53,10 +53,10 @@ from models import QueryMode, QueryRequest  # noqa: E402
 # collection, one Second Brain and one session list, so anyone could read anyone's files.
 PUBLIC_DEMO = os.getenv("PUBLIC_DEMO") == "1"
 if "visitor_id" not in st.session_state:
-    st.session_state["visitor_id"] = f"v{int(time.time())}-{secrets.token_hex(4)}"
+    st.session_state["visitor_id"] = f"v{int(time.time())}-{secrets.token_hex(16)}"
 _VID = st.session_state["visitor_id"]
 UPLOAD_COLLECTION = f"{_VID}-upload" if PUBLIC_DEMO else "user_upload"
-_VISITOR_RE = re.compile(r"^v(\d+)-[0-9a-f]{8}-")
+_VISITOR_RE = re.compile(r"^v(\d+)-[0-9a-f]{32}-")
 
 if PUBLIC_DEMO:
     from core import brain as _brain  # noqa: E402
@@ -1315,11 +1315,13 @@ if run_btn and question.strip():
                     def sql_fn(q: str) -> str:  # type: ignore[misc]
                         return _sql_fn(q)
 
+                # Public demo: the agent may only search the collection this visitor selected.
                 agent_result = run_agent(
                     question=question,
                     collection=collection,
                     retrieve_fn=retrieve,
                     sql_fn=sql_fn,
+                    lock_collection=PUBLIC_DEMO,
                 )
 
                 # Tool call trace
