@@ -92,20 +92,18 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
 
-      - name: Install dependencies (no heavy ML)
-        run: |
-          pip install \
-            pydantic==2.10.3 \
-            pydantic-settings==2.7.0 \
-            python-dotenv==1.0.1 \
-            numpy==1.26.4 \
-            pytest==8.3.4 \
-            pytest-cov==6.0.0
+      # The old 6-package install could not import the app, so this job failed on every run
+      # (hidden by "|| true" until 2026-12-28). Full hashed lock: uv pip compile requirements.txt
+      # --python-version 3.11 --python-platform x86_64-manylinux_2_28 --generate-hashes -o requirements.lock
+      - name: Install dependencies (locked)
+        run: pip install --require-hashes -r requirements.lock
 
       - name: Run unit tests
         env:
           LLM_BACKEND: claude
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Unit tests must not need a real key; with one set, a key-dependent test can pass
+          # here and fail anywhere else.
+          ANTHROPIC_API_KEY: ""
           OPENAI_API_KEY: ""
         run: |
           python3 -m pytest tests/ \
@@ -317,6 +315,10 @@ jobs:
           # Fail if any required job failed
           if [[ "${{ needs.lint.result }}" == "failure" ]]; then
             echo "Build failed: lint errors"
+            exit 1
+          fi
+          if [[ "${{ needs.unit-tests.result }}" != "success" ]]; then
+            echo "Build failed: unit tests ${{ needs.unit-tests.result }}"
             exit 1
           fi
           echo "Build passed all gates."

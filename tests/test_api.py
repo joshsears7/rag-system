@@ -14,7 +14,7 @@ Tests:
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -130,7 +130,12 @@ class TestQuery:
             cache_hit=False,
         )
 
-        with patch("core.generation.answer_question", return_value=mock_result):
+        # get_backend builds a real client and needs a real key; without this patch the
+        # test passed only on machines whose .env held one.
+        with (
+            patch("core.generation.answer_question", return_value=mock_result),
+            patch("core.generation.get_backend", return_value=MagicMock()),
+        ):
             response = client.post(
                 "/query",
                 json={

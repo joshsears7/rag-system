@@ -1,0 +1,48 @@
+name: Live demo probe
+
+# Asks the public Hugging Face demo a real question every day and fails if the answer is
+# wrong, an error, or the page shows raw HTML. Runs on GitHub's machines, so it does not
+# depend on the laptop being awake, and it keeps the free Space from sleeping (48h idle).
+# GitHub emails the repo owner when a scheduled run fails.
+# GitHub disables schedules after 60 days without repo activity; health_checks.py alerts
+# when that happens.
+
+on:
+  schedule:
+    - cron: "17 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.11"
+
+      - name: Install browser
+        run: |
+          pip install playwright==1.58.0
+          python -m playwright install --with-deps chromium
+
+      - name: Wake the Space
+        # A sleeping Space can take several minutes to start; the probe itself allows ~3.
+        run: |
+          for i in $(seq 1 20); do
+            stage=$(curl -s https://huggingface.co/api/spaces/joshsears/rag-system | python -c "import sys,json; print(json.load(sys.stdin).get('runtime',{}).get('stage',''))")
+            echo "stage: $stage"
+            [ "$stage" = "RUNNING" ] && exit 0
+            curl -s -o /dev/null https://joshsears-rag-system.hf.space/ || true
+            sleep 30
+          done
+          echo "Space never reached RUNNING (last stage: $stage)"
+          exit 1
+
+      - name: Ask the demo a question
+        run: python scripts/live_probe.py

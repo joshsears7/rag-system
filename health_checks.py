@@ -198,4 +198,31 @@ try:
 except Exception as _reg_err:
     add("med", "registry", f"registry checks failed: {_reg_err}")
 
+# The GitHub copy of the probe runs while the laptop sleeps, but GitHub silently disables
+# schedules after 60 days with no repo activity.
+try:
+    api = "https://api.github.com/repos/joshsears7/rag-system/actions/workflows/live-probe.yml"
+    req = urllib.request.Request(api, headers={"User-Agent": "watchdog"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        wf_state = json.load(r).get("state", "?")
+    if wf_state != "active":
+        add(
+            "HIGH",
+            "live demo",
+            f"GitHub daily probe is {wf_state}: re-enable it in the repo's Actions tab",
+        )
+    req = urllib.request.Request(
+        api + "/runs?per_page=1&status=completed", headers={"User-Agent": "watchdog"}
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        runs = json.load(r).get("workflow_runs", [])
+    if runs and runs[0].get("conclusion") != "success":
+        add(
+            "HIGH",
+            "live demo",
+            f"GitHub daily probe last run: {runs[0].get('conclusion')} ({runs[0].get('html_url')})",
+        )
+except Exception as e:
+    add("med", "live demo", f"could not read GitHub probe status: {type(e).__name__}")
+
 print(json.dumps(out))
