@@ -19,8 +19,8 @@ Environment:
 from __future__ import annotations
 
 import contextlib
-import html
 import os
+import re
 import sys
 import time
 
@@ -144,10 +144,16 @@ def score_color(score: float, max_score: float = 1.0) -> str:
     return "score-low"
 
 
+_ENTITIES = {ord(c): f"&#{ord(c)};" for c in "&<>\"'\\`*_[](){}!#|~:$+-.="}
+
+
 def _h(value) -> str:
     # Model output, queries and document text are untrusted inside unsafe_allow_html blocks;
     # newlines become <br> because a blank line ends the HTML block and shows raw markup.
-    return html.escape(str(value)).replace("\n", "<br>")
+    # One pass encodes HTML and markdown metacharacters alike: html.escape leaves * _ [ ] ( ) `
+    # for Streamlit's markdown pass to interpret, and encoding after it corrupts its entities.
+    escaped = str(value).translate(_ENTITIES)
+    return re.sub(r"\r\n|\r|\n", "<br>", escaped)
 
 
 def render_source_card(source, idx: int) -> None:
