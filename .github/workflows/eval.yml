@@ -12,12 +12,25 @@ on:
       - 'config.py'
       - 'models.py'
       - 'requirements.txt'
+      - 'tests/**'
+      - 'api.py'
+      - 'demo.py'
+      - 'scripts/**'
+      - 'requirements.lock'
+      - '.github/workflows/eval.yml'
   pull_request:
     branches: [ main, master ]
     paths:
       - 'core/**'
       - 'config.py'
       - 'models.py'
+      - 'requirements.txt'
+      - 'tests/**'
+      - 'api.py'
+      - 'demo.py'
+      - 'scripts/**'
+      - 'requirements.lock'
+      - '.github/workflows/eval.yml'
   workflow_dispatch:   # allow manual trigger from GitHub UI
     inputs:
       min_faithfulness:
