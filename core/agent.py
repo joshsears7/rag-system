@@ -26,8 +26,10 @@ Uses Claude's native tool_use API for clean structured tool dispatch.
 
 from __future__ import annotations
 
+import ast
 import logging
 import math
+import operator
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -332,16 +334,52 @@ def _tool_query_sql(question: str, database: str | None, sql_fn: Callable | None
         return f"SQL retrieval failed: {e}"
 
 
+_CALC_FUNCS = {
+    k: getattr(math, k) for k in dir(math) if not k.startswith("_") and callable(getattr(math, k))
+}
+_CALC_FUNCS.update({"abs": abs, "round": round, "min": min, "max": max})
+_CALC_CONSTS = {"pi": math.pi, "e": math.e, "tau": math.tau, "inf": math.inf}
+_CALC_BINOPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+_CALC_UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+
+
+def _calc_node(node):
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in _CALC_CONSTS:
+        return _CALC_CONSTS[node.id]
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _CALC_UNARY:
+        return _CALC_UNARY[type(node.op)](_calc_node(node.operand))
+    if isinstance(node, ast.BinOp) and type(node.op) in _CALC_BINOPS:
+        left, right = _calc_node(node.left), _calc_node(node.right)
+        if isinstance(node.op, ast.Pow) and (abs(right) > 1000 or abs(left) > 1e6):
+            raise ValueError("exponent too large")
+        return _CALC_BINOPS[type(node.op)](left, right)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in _CALC_FUNCS
+        and not node.keywords
+    ):
+        return _CALC_FUNCS[node.func.id](*[_calc_node(a) for a in node.args])
+    raise ValueError(f"unsupported expression element: {type(node).__name__}")
+
+
 def _tool_calculate(expression: str) -> str:
-    """Safely evaluate a math expression."""
-    # Whitelist safe names only
-    safe_names = {k: getattr(math, k) for k in dir(math) if not k.startswith("_")}
-    safe_names.update(
-        {"abs": abs, "round": round, "int": int, "float": float, "min": min, "max": max}
-    )
+    # Arithmetic only, walked from the AST: eval() even with empty builtins can be escaped
+    # through attribute access (().__class__...), and the expression comes from the model.
     try:
-        # Only allow simple expressions (no builtins that could be dangerous)
-        result = eval(expression, {"__builtins__": {}}, safe_names)  # noqa: S307
+        if len(expression) > 500:
+            raise ValueError("expression too long")
+        result = _calc_node(ast.parse(expression, mode="eval").body)
         return f"Result: {result}"
     except Exception as e:
         return f"Calculation error: {e}"

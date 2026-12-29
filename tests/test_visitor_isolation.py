@@ -49,3 +49,19 @@ def test_locked_agent_ignores_model_chosen_collection_and_sql():
     )
     assert "disabled" in out
     assert all("database" not in t["input_schema"]["properties"] for t in agent.TOOLS)
+
+
+def test_calculate_is_arithmetic_only():
+    from core.agent import _tool_calculate
+
+    assert _tool_calculate("2 + 3 * 4") == "Result: 14"
+    assert _tool_calculate("sqrt(16) + pi - pi") == "Result: 4.0"
+    for attack in (
+        "().__class__.__base__.__subclasses__()",
+        "__import__('os').system('id')",
+        "(lambda: 1)()",
+        "[x for x in (1,)]",
+        "9**9**9",
+        "'a' * 10",
+    ):
+        assert _tool_calculate(attack).startswith("Calculation error"), attack
