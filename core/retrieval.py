@@ -119,6 +119,9 @@ class SemanticCache:
             )
         )
 
+    def invalidate(self, collection: str) -> None:
+        self._entries = [e for e in self._entries if e.collection != collection]
+
     def clear(self) -> None:
         self._entries.clear()
 
@@ -157,6 +160,13 @@ def invalidate_bm25_cache(collection_name: str | None = None) -> None:
     elif collection_name in _bm25_cache:
         del _bm25_cache[collection_name]
         logger.debug("BM25 cache: invalidated '%s'", collection_name)
+    # Cached answers were built from the old contents: after a delete they would keep
+    # serving removed text, after an ingest they would ignore the new documents.
+    if _cache is not None:
+        if collection_name is None:
+            _cache.clear()
+        else:
+            _cache.invalidate(collection_name)
 
 
 def get_cache() -> SemanticCache | None:

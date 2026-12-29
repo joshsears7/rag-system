@@ -189,6 +189,23 @@ class TestBM25Index:
         assert index.strong_matches("What is HyDE?", on_topic) == {"h"}
 
 
+class TestCacheInvalidation:
+    def test_collection_invalidation_purges_cached_answers(self) -> None:
+        import core.retrieval as ret
+        from core.retrieval import SemanticCache
+
+        old = ret._cache
+        ret._cache = SemanticCache(threshold=0.9)
+        try:
+            ret._cache.put("q", _make_query_response("q"), [1.0, 0.0], collection="gone")
+            ret._cache.put("q", _make_query_response("q"), [1.0, 0.0], collection="kept")
+            ret.invalidate_bm25_cache("gone")
+            assert ret._cache.get("q", [1.0, 0.0], collection="gone") is None
+            assert ret._cache.get("q", [1.0, 0.0], collection="kept") is not None
+        finally:
+            ret._cache = old
+
+
 class TestHybridRetrievalKeywordMatch:
     """Regression: acronyms the embedding model scores below the dense floor were
     unreachable, because BM25 hits were keyed by Chroma id (never fused) and the
