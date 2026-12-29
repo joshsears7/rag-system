@@ -198,7 +198,11 @@ class ClaudeBackend:
                 logger.debug("Cache hit: %d tokens read from cache", cache_read)
             return text, tokens, self.model
         except anthropic.APIError as e:
-            raise RuntimeError(f"Claude API error: {e}") from e
+            # str(e) can be a bare "Error code: 400"; the model and raw body name the cause.
+            body = getattr(getattr(e, "response", None), "text", "") or getattr(e, "body", "") or ""
+            raise RuntimeError(
+                f"Claude API error (model={self.model}): {e} {str(body)[:300]}"
+            ) from e
 
     def complete_raw(self, prompt: str) -> str:
         answer, _, _ = self.complete(
@@ -226,7 +230,11 @@ class ClaudeBackend:
             ) as stream:
                 yield from stream.text_stream
         except anthropic.APIError as e:
-            raise RuntimeError(f"Claude API error: {e}") from e
+            # str(e) can be a bare "Error code: 400"; the model and raw body name the cause.
+            body = getattr(getattr(e, "response", None), "text", "") or getattr(e, "body", "") or ""
+            raise RuntimeError(
+                f"Claude API error (model={self.model}): {e} {str(body)[:300]}"
+            ) from e
 
 
 # ── OpenAI backend ────────────────────────────────────────────────────────────
