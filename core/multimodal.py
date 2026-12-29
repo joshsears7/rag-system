@@ -213,7 +213,9 @@ def describe_image_with_claude(
 
         from config import settings
 
-        client = claude_client or anthropic.Anthropic(api_key=settings.anthropic_api_key)
+        client = claude_client or anthropic.Anthropic(
+            api_key=settings.anthropic_api_key, timeout=60.0
+        )
 
         media_type_map = {
             "png": "image/png",

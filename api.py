@@ -484,7 +484,7 @@ async def query_stream(request: QueryRequest) -> StreamingResponse:
             elif settings.llm_backend.value == "claude":
                 import anthropic
 
-                client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+                client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=60.0)
                 with client.messages.stream(
                     model=settings.claude_model,
                     max_tokens=settings.max_tokens,

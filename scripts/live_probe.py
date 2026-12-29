@@ -73,9 +73,18 @@ def probe(timeout_s: int = 200) -> dict:
 
 
 if __name__ == "__main__":
-    try:
-        result = probe()
-    except Exception as e:
-        result = {"ok": False, "detail": f"probe error: {type(e).__name__}: {str(e)[:150]}"}
+    # One retry, only for a page that never finished: a Space container swap mid-query
+    # freezes the page. A shown error (bad key, Query failed, abstain) fails at once.
+    for attempt in (1, 2):
+        try:
+            result = probe()
+        except Exception as e:
+            result = {"ok": False, "detail": f"probe error: {type(e).__name__}: {str(e)[:150]}"}
+        if result["ok"] or not result["detail"].startswith(("answer lacks", "probe error")):
+            break
+        if attempt == 1:
+            time.sleep(60)
+    if result["ok"] and attempt == 2:
+        result["detail"] += " (on retry)"
     print(json.dumps(result))
     sys.exit(0 if result["ok"] else 1)

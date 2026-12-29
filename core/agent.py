@@ -477,7 +477,7 @@ def run_agent(
             iterations=0,
         )
 
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=60.0)
     model_id = model or settings.claude_model
 
     system_prompt = (

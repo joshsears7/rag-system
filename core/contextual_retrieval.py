@@ -124,12 +124,16 @@ def contextualize_chunks(
             if settings.llm_backend == LLMBackend.CLAUDE and settings.anthropic_api_key:
                 import anthropic
 
-                _haiku_client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+                _haiku_client = anthropic.Anthropic(
+                    api_key=settings.anthropic_api_key, timeout=60.0
+                )
 
                 def haiku_fn(prompt: str) -> str:
                     resp = _haiku_client.messages.create(
                         model="claude-haiku-5-5",
-                        thinking={"type": "disabled"},  # Haiku 5.5 thinks by default; callers read content[0].text
+                        thinking={
+                            "type": "disabled"
+                        },  # Haiku 5.5 thinks by default; callers read content[0].text
                         max_tokens=100,
                         system=_CONTEXT_SYSTEM,
                         messages=[{"role": "user", "content": prompt}],

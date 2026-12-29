@@ -179,7 +179,7 @@ class ClaudeBackend:
         try:
             import anthropic
 
-            self._client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+            self._client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=60.0)
             self.model = settings.claude_model
             logger.info("Claude backend initialized (model: {})", self.model)
         except ImportError as e:
@@ -728,7 +728,7 @@ def answer_structured(
 
             import anthropic
 
-            client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+            client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=60.0)
             msg = client.messages.create(
                 model=settings.claude_model,
                 max_tokens=1024,
