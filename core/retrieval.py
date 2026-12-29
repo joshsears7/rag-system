@@ -15,6 +15,7 @@ Retrieval pipeline with state-of-the-art techniques:
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from collections import defaultdict
@@ -163,6 +164,15 @@ def get_cache() -> SemanticCache | None:
     return _cache
 
 
+_TOKEN_RE = re.compile(r"\w+")
+
+
+def _tokenize(text: str) -> list[str]:
+    # str.split() kept punctuation, so "HyDE?" never matched "HyDE" and the last word of
+    # every question (usually its key term) was unsearchable.
+    return _TOKEN_RE.findall(text.lower())
+
+
 class BM25Index:
     """
     Lightweight BM25 keyword index backed by rank-bm25.
@@ -172,16 +182,27 @@ class BM25Index:
     this should be pre-computed and cached — see notes below.
     """
 
-    def __init__(self, docs: list[str], ids: list[str]) -> None:
-        tokenized = [doc.lower().split() for doc in docs]
-        self.bm25 = BM25Okapi(tokenized)
+    def __init__(
+        self,
+        docs: list[str],
+        ids: list[str],
+        metas: list[dict] | None = None,
+        embs: list[list[float]] | None = None,
+    ) -> None:
+        self.bm25 = BM25Okapi([_tokenize(doc) for doc in docs])
         self.ids = ids
         self.docs = docs
+        self.metas = metas or [{} for _ in docs]
+        self.embs = embs or [[] for _ in docs]
+        self._pos = {doc_id: i for i, doc_id in enumerate(ids)}
+
+    def lookup(self, doc_id: str) -> tuple[str, dict, list[float]]:
+        i = self._pos[doc_id]
+        return self.docs[i], self.metas[i], self.embs[i]
 
     def query(self, query: str, top_k: int) -> list[tuple[str, float]]:
         """Return (doc_id, normalized_score) pairs for top_k BM25 matches."""
-        tokens = query.lower().split()
-        scores = self.bm25.get_scores(tokens)
+        scores = self.bm25.get_scores(_tokenize(query))
         top_indices = np.argsort(scores)[::-1][:top_k]
         max_score = float(scores[top_indices[0]]) if len(top_indices) > 0 else 1.0
         if max_score == 0:
@@ -201,12 +222,17 @@ def _build_bm25_index(collection_name: str) -> BM25Index | None:
         return _bm25_cache[collection_name]
     try:
         col = get_or_create_collection(collection_name)
-        result = col.get(include=["documents"])
+        result = col.get(include=["documents", "metadatas", "embeddings"])
         docs = result.get("documents") or []
-        ids = result.get("ids") or []
         if not docs:
             return None
-        index = BM25Index(docs=docs, ids=ids)
+        metas = [m or {} for m in (result.get("metadatas") or [{}] * len(docs))]
+        raw_embs = result.get("embeddings")
+        embs = [list(e) for e in raw_embs] if raw_embs is not None else None
+        # Keyed like dense results (content_hash), not by Chroma id: with Chroma ids no BM25
+        # hit ever matched a dense candidate, so fusion silently dropped all of them.
+        ids = [m.get("content_hash", d[:32]) for d, m in zip(docs, metas)]
+        index = BM25Index(docs=docs, ids=ids, metas=metas, embs=embs)
         _bm25_cache[collection_name] = index
         logger.debug("BM25 cache: built index for '%s' (%d docs)", collection_name, len(docs))
         return index
@@ -281,8 +307,12 @@ def apply_mmr(
 
     while remaining and len(selected) < top_k:
         if not selected:
-            # First pick: highest relevance
-            best = max(remaining, key=lambda r: r.similarity_score)
+            # Candidates arrive sorted by the cross-encoder when reranking ran; picking by
+            # dense score here would throw away the reranker's judgment.
+            if remaining[0].rerank_score is not None:
+                best = remaining[0]
+            else:
+                best = max(remaining, key=lambda r: r.similarity_score)
         else:
             # Subsequent picks: MMR score
             selected_embs = [embeddings.get(r.chunk_text, []) for r in selected]
@@ -520,6 +550,12 @@ def retrieve(
         if bm25_index:
             bm25_hits = bm25_index.query(question, top_k=fetch_k)
             bm25_ranking = bm25_hits
+            for doc_id, _ in bm25_hits:
+                if doc_id not in raw_docs:
+                    raw_docs[doc_id] = bm25_index.lookup(doc_id)
+    # Strong keyword matches skip the dense-similarity floor: embeddings score acronyms,
+    # names and codes poorly, and the floor was discarding exact matches for them.
+    bm25_strong = {doc_id for doc_id, score in bm25_ranking if score >= 0.5}
 
     # ── 5. RRF fusion ─────────────────────────────────────────────────────────
     all_rankings = dense_rankings
@@ -542,9 +578,14 @@ def retrieve(
         if doc_id not in raw_docs:
             continue
         doc_text, meta, emb = raw_docs[doc_id]
-        sim_score = dense_score_map.get(doc_id, rrf_score)
+        if doc_id in dense_score_map:
+            sim_score = dense_score_map[doc_id]
+        elif emb is not None and len(emb) > 0:
+            sim_score = float(np.dot(np.asarray(emb), np.asarray(primary_embedding)))
+        else:
+            sim_score = rrf_score
 
-        if sim_score < settings.similarity_threshold:
+        if sim_score < settings.similarity_threshold and doc_id not in bm25_strong:
             continue
 
         embeddings_lookup[doc_text] = emb

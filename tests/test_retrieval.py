@@ -163,6 +163,54 @@ class TestBM25Index:
         results = index.query("quantum physics", top_k=5)
         assert results == []
 
+    def test_bm25_ignores_punctuation(self) -> None:
+        from core.retrieval import BM25Index
+
+        index = BM25Index(
+            ["HyDE generates a hypothetical answer", "bananas and grapes", "apples", "pears"],
+            ["h", "b", "a", "p"],
+        )
+        results = index.query("What is HyDE?", top_k=5)
+        assert results and results[0][0] == "h"
+
+
+class TestHybridRetrievalKeywordMatch:
+    """Regression: acronyms the embedding model scores below the dense floor were
+    unreachable, because BM25 hits were keyed by Chroma id (never fused) and the
+    dense-similarity floor then discarded them anyway."""
+
+    def test_acronym_found_via_keywords(self, tmp_path) -> None:
+        import core.ingestion as ing
+        import core.retrieval as ret
+        from core.ingestion import ingest_document
+        from core.retrieval import retrieve
+        from models import QueryRequest
+
+        chroma_dir = tmp_path / "chroma"
+        chroma_dir.mkdir()
+        ing.settings.chroma_persist_dir = chroma_dir
+        ing._chroma_client = None
+        ret.invalidate_bm25_cache()
+        texts = {
+            "hyde.txt": "HyDE (Hypothetical Document Embeddings) generates a hypothetical answer "
+            "to the query and embeds it for retrieval.",
+            "vec.txt": "Vector databases store high-dimensional embeddings for similarity search.",
+            "ml.txt": "Supervised learning trains models on labeled input-output pairs.",
+            "bm.txt": "Sparse keyword search ranks documents by term frequency statistics.",
+        }
+        for name, text in texts.items():
+            (tmp_path / name).write_text(text)
+            ingest_document(str(tmp_path / name), collection_name="kw_test")
+        old = (ret.settings.use_reranker, ret.settings.similarity_threshold)
+        # A floor no dense score reaches isolates the keyword path.
+        ret.settings.use_reranker, ret.settings.similarity_threshold = False, 0.99
+        try:
+            ctx = retrieve(QueryRequest(question="What is HyDE?", collection="kw_test"))
+        finally:
+            ret.settings.use_reranker, ret.settings.similarity_threshold = old
+            ret.invalidate_bm25_cache()
+        assert any("HyDE" in r.chunk_text for r in ctx.results)
+
 
 # ── Semantic cache tests ──────────────────────────────────────────────────────
 

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -136,32 +135,37 @@ QA_PAIRS = [
 ]
 
 
-def setup_eval_corpus(collection: str = "eval_test") -> None:
-    """Ingest the synthetic corpus into ChromaDB for CI evaluation."""
+def setup_eval_corpus(collection: str = "eval_test", docs_dir: str = "data/sample_docs") -> int:
+    """Ingest the synthetic corpus into ChromaDB. Returns the number of chunks stored."""
     print("Setting up evaluation corpus...")
 
     try:
         from core.ingestion import ingest_document
     except ImportError as e:
         print(f"Could not import ingestion module: {e}")
-        return
+        return 0
 
-    with tempfile.TemporaryDirectory() as tmpdir:
-        for doc in EVAL_DOCUMENTS:
-            filepath = Path(tmpdir) / doc["filename"]
-            filepath.write_text(doc["content"])
+    # A stable folder, not a temp dir: the path becomes each chunk's cited source, and the
+    # public demo showed citations like /tmp/tmpk3j9x/rag_systems.txt.
+    folder = Path(docs_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    total = 0
+    for doc in EVAL_DOCUMENTS:
+        filepath = folder / doc["filename"]
+        filepath.write_text(doc["content"])
+        try:
+            result = ingest_document(
+                source=str(filepath),
+                collection_name=collection,
+                overwrite=True,
+            )
+            total += result.chunks_added
+            print(f"  Ingested {doc['filename']}: {result.chunks_added} chunks")
+        except Exception as e:
+            print(f"  Failed to ingest {doc['filename']}: {e}")
 
-            try:
-                result = ingest_document(
-                    source=str(filepath),
-                    collection_name=collection,
-                    overwrite=True,
-                )
-                print(f"  Ingested {doc['filename']}: {result.chunks_added} chunks")
-            except Exception as e:
-                print(f"  Failed to ingest {doc['filename']}: {e}")
-
-    print("Eval corpus ready.")
+    print(f"Eval corpus ready: {total} chunks.")
+    return total
 
 
 def save_qa_pairs(output_path: str = "eval_qa_pairs.json") -> None:

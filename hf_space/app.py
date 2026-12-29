@@ -29,10 +29,14 @@ def _bootstrap() -> None:
     try:
         from scripts.eval_setup import setup_eval_corpus
 
-        setup_eval_corpus(collection="demo")
-        _MARKER.parent.mkdir(parents=True, exist_ok=True)
-        _MARKER.touch()
-        print("Sample corpus ready.")
+        # Marked done only when chunks landed: a swallowed failure once left the demo
+        # permanently empty because the marker was written anyway.
+        if setup_eval_corpus(collection="demo") > 0:
+            _MARKER.parent.mkdir(parents=True, exist_ok=True)
+            _MARKER.touch()
+            print("Sample corpus ready.")
+        else:
+            print("ERROR: sample corpus ingested 0 chunks; will retry on next start.")
     except Exception as e:
         print(f"Warning: could not ingest sample corpus: {e}")
 
