@@ -335,7 +335,31 @@ def _tool_query_sql(question: str, database: str | None, sql_fn: Callable | None
 
 
 _CALC_FUNCS = {
-    k: getattr(math, k) for k in dir(math) if not k.startswith("_") and callable(getattr(math, k))
+    name: getattr(math, name)
+    for name in (
+        "sqrt",
+        "exp",
+        "log",
+        "log2",
+        "log10",
+        "sin",
+        "cos",
+        "tan",
+        "asin",
+        "acos",
+        "atan",
+        "atan2",
+        "sinh",
+        "cosh",
+        "tanh",
+        "floor",
+        "ceil",
+        "trunc",
+        "fabs",
+        "hypot",
+        "degrees",
+        "radians",
+    )
 }
 _CALC_FUNCS.update({"abs": abs, "round": round, "min": min, "max": max})
 _CALC_CONSTS = {"pi": math.pi, "e": math.e, "tau": math.tau, "inf": math.inf}
@@ -362,7 +386,10 @@ def _calc_node(node):
         left, right = _calc_node(node.left), _calc_node(node.right)
         if isinstance(node.op, ast.Pow) and (abs(right) > 1000 or abs(left) > 1e6):
             raise ValueError("exponent too large")
-        return _CALC_BINOPS[type(node.op)](left, right)
+        value = _CALC_BINOPS[type(node.op)](left, right)
+        if isinstance(value, int) and value.bit_length() > 4096:
+            raise ValueError("result too large")
+        return value
     if (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)

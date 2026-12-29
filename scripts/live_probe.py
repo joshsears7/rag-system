@@ -9,10 +9,11 @@ Usage: python scripts/live_probe.py   -> prints JSON {"ok": bool, "detail": str}
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 
-URL = "https://joshsears-rag-system.hf.space/"
+URL = os.getenv("RAG_PROBE_URL", "https://joshsears-rag-system.hf.space/")
 QUESTION = "What is HyDE in RAG systems?"
 EXPECT = ("hypothetical",)
 RETIRING_FROM = 1801440000  # 2027-02-01 UTC

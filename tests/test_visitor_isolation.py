@@ -65,3 +65,14 @@ def test_calculate_is_arithmetic_only():
         "'a' * 10",
     ):
         assert _tool_calculate(attack).startswith("Calculation error"), attack
+
+
+def test_calculate_rejects_expensive_expressions():
+    from core.agent import _tool_calculate
+
+    for attack in (
+        "factorial(999999999)",
+        "perm(10**9, 10**8)",
+        "(10**999)*(10**999)*(10**999)*(10**999)*(10**999)",
+    ):
+        assert _tool_calculate(attack).startswith("Calculation error"), attack
