@@ -19,6 +19,7 @@ Environment:
 from __future__ import annotations
 
 import contextlib
+import html
 import os
 import sys
 import time
@@ -143,6 +144,12 @@ def score_color(score: float, max_score: float = 1.0) -> str:
     return "score-low"
 
 
+def _h(value) -> str:
+    # Model output, queries and document text are untrusted inside unsafe_allow_html blocks;
+    # newlines become <br> because a blank line ends the HTML block and shows raw markup.
+    return html.escape(str(value)).replace("\n", "<br>")
+
+
 def render_source_card(source, idx: int) -> None:
     """Render a retrieved source chunk as a styled card."""
     sim = source.similarity_score if hasattr(source, "similarity_score") else 0.0
@@ -151,17 +158,15 @@ def render_source_card(source, idx: int) -> None:
     if not excerpt and hasattr(source, "chunk_text"):
         excerpt = source.chunk_text[:300]
 
+    # Document text is untrusted (visitor uploads share one collection), so it is escaped.
+    # Built on one line: indented lines or a blank line in the excerpt made markdown show
+    # the card as a raw-HTML code block.
+    body = _h(excerpt[:400]) if excerpt else "(no excerpt)"
+    page = f" p.{source.page_number}" if getattr(source, "page_number", None) else ""
     st.markdown(
-        f"""
-    <div class="source-card">
-        <div class="source-header">
-            [{idx}] {source.source}
-            <span class="score-badge {css_cls}">sim={sim:.3f}</span>
-            {f"p.{source.page_number}" if getattr(source, "page_number", None) else ""}
-        </div>
-        <div style="color:#cdd6f4; margin-top:4px">{excerpt[:400] if excerpt else "(no excerpt)"}</div>
-    </div>
-    """,
+        f'<div class="source-card"><div class="source-header">[{idx}] {_h(source.source)} '
+        f'<span class="score-badge {css_cls}">sim={sim:.3f}</span>{page}</div>'
+        f'<div style="color:#cdd6f4; margin-top:4px">{body}</div></div>',
         unsafe_allow_html=True,
     )
 
@@ -560,9 +565,9 @@ def _render_brain_page() -> None:
                     ts = m.get("brain_ingested_at", 0)
                     dt_str = _dt.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "unknown"
                     icon = {"note": "📝", "file": "📄", "url": "🔗"}.get(brain_type, "📌")
-                    tags_display = f" &nbsp; `{tags_str}`" if tags_str else ""
+                    tags_display = f" &nbsp; `{_h(tags_str)}`" if tags_str else ""
                     st.markdown(
-                        f"{icon} **{title}** &nbsp;"
+                        f"{icon} **{_h(title)}** &nbsp;"
                         f"<span style='color:#6c7086; font-size:0.85em'>{dt_str}</span>"
                         f"{tags_display}",
                         unsafe_allow_html=True,
@@ -980,16 +985,16 @@ if run_btn and question.strip():
                             st.markdown(
                                 f"""
                             <div class="step-card">
-                                <div class="step-number">Step {step.step_number}: {step.thought}</div>
+                                <div class="step-number">Step {step.step_number}: {_h(step.thought)}</div>
                                 <div style="color:#89dceb; font-size:0.85em; margin:4px 0">
-                                    Sub-query: <code>{step.sub_query}</code>
+                                    Sub-query: <code>{_h(step.sub_query)}</code>
                                 </div>
                                 <div style="color:#a6adc8; font-size:0.83em">
                                     Retrieved {len(step.retrieved)} chunks
-                                    {f"from: {', '.join(set(step.sources))}" if step.sources else "(nothing found)"}
+                                    {f"from: {_h(', '.join(set(step.sources)))}" if step.sources else "(nothing found)"}
                                 </div>
                                 <div style="color:#cdd6f4; margin-top:6px">
-                                    <strong>Finding:</strong> {step.intermediate}
+                                    <strong>Finding:</strong> {_h(step.intermediate)}
                                 </div>
                             </div>
                             """,
@@ -1070,12 +1075,12 @@ if run_btn and question.strip():
                             <div class="step-card">
                                 <div class="step-number">Iteration {it.iteration}</div>
                                 <div style="color:#89dceb; font-size:0.85em; margin:4px 0">
-                                    Query: <code>{it.query_used}</code>
+                                    Query: <code>{_h(it.query_used)}</code>
                                 </div>
                                 <div style="color:#a6adc8; font-size:0.83em">
                                     New chunks: {len(it.retrieved)} &nbsp;|&nbsp;
                                     Sufficiency: <span style="color:{color}">{suf_pct}</span>
-                                    {f" &nbsp;|&nbsp; Rewrite reason: {it.rewrite_reason}" if it.iteration > 1 else ""}
+                                    {f" &nbsp;|&nbsp; Rewrite reason: {_h(it.rewrite_reason)}" if it.iteration > 1 else ""}
                                 </div>
                             </div>
                             """,
@@ -1148,7 +1153,7 @@ if run_btn and question.strip():
                                 </span>
                                 &nbsp; <span style="color:#6c7086; font-size:0.8em">{len(d.chunks)} chunks · {d.latency_ms:.0f}ms</span>
                             </div>
-                            <div style="color:#cdd6f4; margin-top:6px">{d.answer[:300]}{"…" if len(d.answer) > 300 else ""}</div>
+                            <div style="color:#cdd6f4; margin-top:6px">{_h(d.answer[:300])}{"…" if len(d.answer) > 300 else ""}</div>
                         </div>
                         """,
                             unsafe_allow_html=True,
@@ -1213,12 +1218,12 @@ if run_btn and question.strip():
                             <div class="step-card">
                                 <div class="step-number">Step {s.step}</div>
                                 <div style="margin:4px 0">
-                                    <span style="background:{tool_color}; color:#1e1e2e; padding:2px 8px; border-radius:4px; font-size:0.8em; font-weight:bold">{s.tool_chosen}</span>
-                                    &nbsp; <code style="font-size:0.85em">{s.query}</code>
+                                    <span style="background:{tool_color}; color:#1e1e2e; padding:2px 8px; border-radius:4px; font-size:0.8em; font-weight:bold">{_h(s.tool_chosen)}</span>
+                                    &nbsp; <code style="font-size:0.85em">{_h(s.query)}</code>
                                 </div>
                                 <div style="color:#a6adc8; font-size:0.83em">
                                     {len(s.retrieved)} new chunks &nbsp;|&nbsp; {s.latency_ms:.0f}ms
-                                    {f" &nbsp;|&nbsp; {s.reasoning[:80]}" if s.reasoning else ""}
+                                    {f" &nbsp;|&nbsp; {_h(s.reasoning[:80])}" if s.reasoning else ""}
                                 </div>
                             </div>
                             """,
@@ -1291,8 +1296,8 @@ if run_btn and question.strip():
                             st.markdown(
                                 f"""
                             <div class="tool-call">
-                                [{i}] <strong>{tool_name}</strong>({tool_input})<br>
-                                → {tool_output} {latency}
+                                [{i}] <strong>{_h(tool_name)}</strong>({_h(tool_input)})<br>
+                                → {_h(tool_output)} {latency}
                             </div>
                             """,
                                 unsafe_allow_html=True,

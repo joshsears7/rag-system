@@ -45,6 +45,8 @@ def probe(timeout_s: int = 200) -> dict:
     if bad:
         line = next((ln for ln in answer.splitlines() if bad.lower() in ln.lower()), bad)
         return {"ok": False, "detail": line.strip()[:200]}
+    if "<div" in main or "</div>" in main:
+        return {"ok": False, "detail": "raw HTML visible on the page (a card failed to render)"}
     if not any(e in low for e in EXPECT):
         return {"ok": False, "detail": f"answer lacks {EXPECT}: {answer[:150]!r}"}
     return {"ok": True, "detail": "answered correctly"}
