@@ -31,6 +31,8 @@ COPY . .
 RUN mkdir -p /app/data/chroma_db /app/data
 
 # HF Spaces requires port 7860
+# Per-visitor collections, Second Brain and chat history (demo.py); local runs stay shared.
+ENV PUBLIC_DEMO=1
 EXPOSE 7860
 
 CMD ["streamlit", "run", "hf_space/app.py", "--server.port", "7860", "--server.address", "0.0.0.0"]

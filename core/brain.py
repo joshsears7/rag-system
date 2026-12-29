@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import tempfile
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -33,6 +34,18 @@ logger = logging.getLogger(__name__)
 
 BRAIN_COLLECTION = "second_brain"
 
+# Streamlit runs each visitor's script in its own thread; the public demo sets a per-visitor
+# collection here at the top of every run so visitors never share one brain.
+_local = threading.local()
+
+
+def set_collection(name: str) -> None:
+    _local.name = name
+
+
+def _brain_name() -> str:
+    return getattr(_local, "name", BRAIN_COLLECTION)
+
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
@@ -40,7 +53,7 @@ BRAIN_COLLECTION = "second_brain"
 def _get_brain_collection():
     client = get_chroma_client()
     return client.get_or_create_collection(
-        name=BRAIN_COLLECTION,
+        name=_brain_name(),
         metadata={"embedding_model": settings.embedding_model, "hnsw:space": "cosine"},
     )
 
@@ -110,7 +123,7 @@ def add_note(text: str, title: str = "", tags: list[str] | None = None) -> Inges
         tmp_path = f.name
 
     try:
-        result = ingest_document(tmp_path, collection_name=BRAIN_COLLECTION)
+        result = ingest_document(tmp_path, collection_name=_brain_name())
         _stamp_metadata(tmp_path, brain_type="note", title=title or "Note", tags=tags)
     finally:
         Path(tmp_path).unlink(missing_ok=True)
@@ -125,7 +138,7 @@ def add_source(path_or_url: str, tags: list[str] | None = None, title: str = "")
     brain_type = "url" if is_url else "file"
     derived_title = title or (path_or_url if is_url else Path(path_or_url).name)
 
-    result = ingest_document(path_or_url, collection_name=BRAIN_COLLECTION)
+    result = ingest_document(path_or_url, collection_name=_brain_name())
     _stamp_metadata(path_or_url, brain_type=brain_type, title=derived_title, tags=tags)
     return result
 
@@ -155,7 +168,7 @@ def query_brain(
             answer="Your Second Brain is empty. Add some notes, files, or URLs first.",
             tokens_used=0,
             latency_ms=0.0,
-            collection=BRAIN_COLLECTION,
+            collection=_brain_name(),
             llm_backend=settings.llm_backend.value,
             model_used="",
         )
@@ -213,7 +226,7 @@ def query_brain(
             answer="No matching content found in your Second Brain for those filters. Try broadening your tags or time range.",
             tokens_used=0,
             latency_ms=(_time.perf_counter() - start) * 1000,
-            collection=BRAIN_COLLECTION,
+            collection=_brain_name(),
             llm_backend=settings.llm_backend.value,
             model_used="",
         )
@@ -240,7 +253,7 @@ def query_brain(
         sources=sources,
         tokens_used=tokens,
         latency_ms=(_time.perf_counter() - start) * 1000,
-        collection=BRAIN_COLLECTION,
+        collection=_brain_name(),
         llm_backend=settings.llm_backend.value,
         model_used=model_used,
         retrieval_context=context,

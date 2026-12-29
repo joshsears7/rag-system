@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import secrets
 import sys
 import time
 
@@ -46,6 +47,40 @@ from pathlib import Path  # noqa: E402
 
 from config import settings  # noqa: E402
 from models import QueryMode, QueryRequest  # noqa: E402
+
+# Public Space (PUBLIC_DEMO=1, set in the Dockerfile): every visitor gets private
+# collections, Second Brain and chat history. All visitors used to share one upload
+# collection, one Second Brain and one session list, so anyone could read anyone's files.
+PUBLIC_DEMO = os.getenv("PUBLIC_DEMO") == "1"
+if "visitor_id" not in st.session_state:
+    st.session_state["visitor_id"] = f"v{int(time.time())}-{secrets.token_hex(4)}"
+_VID = st.session_state["visitor_id"]
+UPLOAD_COLLECTION = f"{_VID}-upload" if PUBLIC_DEMO else "user_upload"
+_VISITOR_RE = re.compile(r"^v(\d+)-[0-9a-f]{8}-")
+
+if PUBLIC_DEMO:
+    from core import brain as _brain  # noqa: E402
+
+    _brain.set_collection(f"{_VID}-brain")
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _purge_stale_visitor_collections(_hour: int) -> int:
+    # Visitor collections live 24h; without this they pile up until the Space restarts.
+    from core.ingestion import delete_collection, get_chroma_client
+
+    removed = 0
+    for c in get_chroma_client().list_collections():
+        m = _VISITOR_RE.match(c.name)
+        if m and int(m.group(1)) < time.time() - 86400:
+            with contextlib.suppress(Exception):
+                removed += bool(delete_collection(c.name))
+    return removed
+
+
+if PUBLIC_DEMO:
+    with contextlib.suppress(Exception):
+        _purge_stale_visitor_collections(int(time.time() // 3600))
 
 
 @st.cache_resource(show_spinner="Loading LLM backend…")
@@ -201,8 +236,10 @@ def get_collections() -> list[str]:
         from core.ingestion import get_chroma_client
 
         client = get_chroma_client()
-        colls = client.list_collections()
-        return [c.name for c in colls] if colls else ["default"]
+        names = [c.name for c in client.list_collections()]
+        if PUBLIC_DEMO:
+            return ["demo"] + [n for n in names if n.startswith(f"{_VID}-")]
+        return names or ["default"]
     except Exception:
         return ["default"]
 
@@ -627,7 +664,7 @@ with st.sidebar:
                         ) as tmp:
                             tmp.write(uf.read())
                             tmp_path = tmp.name
-                        result = ingest_document(tmp_path, collection_name="user_upload")
+                        result = ingest_document(tmp_path, collection_name=UPLOAD_COLLECTION)
                         st.session_state[file_key] = result.chunks_added
                     except Exception as e:
                         st.session_state[file_key] = -1
@@ -657,7 +694,7 @@ with st.sidebar:
         # Auto-switch to user_upload collection only if chunks were actually indexed
         if total_chunks > 0:
             st.info("Querying your uploaded documents.")
-            _upload_collection = "user_upload"
+            _upload_collection = UPLOAD_COLLECTION
         else:
             _upload_collection = None
     else:
@@ -727,7 +764,10 @@ with st.sidebar:
             st.session_state.pop("conv_memory", None)
             st.session_state.pop("chat_history", None)
             st.rerun()
-        sessions = list_sessions(6)
+        sessions = list_sessions(200 if PUBLIC_DEMO else 6)
+        if PUBLIC_DEMO:
+            mine = st.session_state.get("my_sessions", [])
+            sessions = [s for s in sessions if s["id"] in mine][:6]
         if sessions:
             st.caption("Recent sessions")
             for s in sessions:
@@ -893,7 +933,7 @@ if run_btn and question.strip():
                 backend = _get_backend_cached()
 
                 def _retrieve_for_source(src_filename: str) -> RetrievalContext:  # type: ignore[name-defined]  # noqa: F821
-                    col = get_or_create_collection("user_upload")
+                    col = get_or_create_collection(UPLOAD_COLLECTION)
                     with contextlib.suppress(Exception):
                         col.query(
                             query_embeddings=[backend.complete_raw],  # placeholder — use embedding
@@ -904,7 +944,7 @@ if run_btn and question.strip():
 
                     req = QueryRequest(
                         question=question,
-                        collection="user_upload",
+                        collection=UPLOAD_COLLECTION,
                         top_k=top_k,
                         mode=QueryMode.HYBRID,
                     )
@@ -1338,6 +1378,9 @@ if run_btn and question.strip():
         # Initialise or resume session
         if "chat_session_id" not in st.session_state:
             st.session_state["chat_session_id"] = new_session(collection)
+            st.session_state.setdefault("my_sessions", []).append(
+                st.session_state["chat_session_id"]
+            )
         session_id = st.session_state["chat_session_id"]
 
         if "conv_memory" not in st.session_state:
